@@ -56,6 +56,7 @@ faults:              # A.10 required, may be empty; declared runtime fault vocab
 metadata:            # A.11 required
 api_documents:       # A.13 optional; product HTTP API documents shipped with the component
 child_claims:        # A.14 optional; the components an aggregate component is built from
+exposes:             # A.15 optional; the descendants' capabilities an aggregate publishes
 ```
 
 `artifact_ref` (A.12) is a shared value type used by `offers[].documentation` and `api_documents`; it is not a
@@ -521,12 +522,98 @@ Rules:
     `CLAIM_CHILD_CLAIM_INVALID`.
   - Contracts (B) and runtime bindings (C) keep the bridge for their own trees.
 - **A child's claim stays its own.** The aggregate never restates or re-exports a child's offers, needs, faults or
-  documents. Its own `offers` are what the aggregate itself provides.
+  documents. Its own `offers` are what the aggregate itself provides. Which descendant capabilities the outside may
+  use is the aggregate's `exposes` (A.15), which publishes a descendant's own offer without restating it.
 - **Versions are pinned where every claim is pinned:** in the composition's contracts (`parties.*.claim_version`, B).
   `child_claims` names the child by identity only.
 - **Canonical hash.** `child_claims` is part of the claim and of its canonical hash (`ClaimHash`). Its list order is part
   of the claim, as for `offers`. A claim without `child_claims` serializes exactly as before, so no existing claim hash
   moves.
+
+### A.15 exposes (optional) — what an aggregate publishes from its descendants
+
+Status: **proposed 2026-12-04, not implemented.** Divergence #8 (I.1) tracks it until the schema YAML and the Java
+model follow.
+
+Every component with children is an aggregate, and aggregates nest. An aggregate chooses how much of its descendants'
+capabilities the outside sees: `exposes` lists the ones it publishes. Everything else its descendants offer stays
+inside it.
+
+A component's **descendants** are its `child_claims`, their `child_claims`, and so on. A component is **inside** an
+aggregate when it is one of the aggregate's descendants.
+
+```yaml
+exposes:
+  - capability:  string    # required; a capability that a descendant offers
+    description: string?   # optional; what the capability means at the aggregate's level
+```
+
+Rules:
+
+- **Publishing never restates.** The descendant's offer, with its interface, documentation, needs and faults, stays in
+  the descendant's claim. A capability is in at most one of the aggregate's `offers` and `exposes`, and an entry names
+  a capability once. A claim with `exposes` declares `child_claims`. A violation is `CLAIM_EXPOSES_INVALID` naming the
+  entry (`exposes[<index>]`).
+- **Visibility nests, within the composition.** A descendant's offer may satisfy a need of component X only when every
+  aggregate in the composition that contains the offering component but not X exposes that capability. So an offer is
+  always visible inside its own aggregate, to its siblings and their descendants, and reaches further out only as far
+  as each enclosing aggregate exposes it. A grandchild's capability reaches outside the top aggregate only when its
+  parent and the top aggregate both expose it. An aggregate that is not in the composition hides nothing.
+- **Using a descendant never brings its aggregate.** A child is a component in its own right, usable without any of its
+  parents: a retrieval component that Foundry contains can serve an embedded system that has no Foundry. A component
+  brings only its own needs, and a claim never names a host or a running service. Where a component runs, and how it
+  reaches its providers, are deployment decisions: host placement and the deployment policy (unfurl-deployment
+  HLD-D-deployment-shape §6.2a), carried out and wired by the deploy emitter. Neither containment nor a need decides
+  them, so the same component can be embedded in one assembly and linked to an already deployed service in another.
+- **The provider is the component that satisfies the need.** A contract's `parties.provider` (B) is the component whose
+  offer satisfies the need, never an aggregate that only exposes it. A need that a sibling satisfies inside an aggregate
+  is an ordinary contract the composer makes like any other; an aggregate has no separately signed internal wiring.
+- **More than one candidate is the user's choice.** When more than one visible offer satisfies a need, whether two
+  descendants or a descendant and an outside component, the composer reports the need as ambiguous, naming it and
+  every candidate, and composes nothing for it until the user selects one. The selection is an explicit input to the
+  composer and is recorded with the composition. It is never a score and never automatic.
+- **A need may take a set of providers.** A dependency URI qualified `cardinality=many` (for example
+  `model-provider-adapter@v1?cardinality=many`) binds every provider the user selects for it, each through its own
+  contract, instead of exactly one. The candidates are offered, never bound automatically: the user's selection
+  is the set, recorded with the composition like an ambiguity selection, and changing it is a recompile. A set need
+  in `needs` requires at least one selected provider; one in `optional` may be empty. Several candidates are
+  therefore not ambiguous for a set need. Without the qualifier a need takes exactly one provider, so existing claims
+  and their hashes are unchanged.
+- **Needs come with the components that are used.** A descendant is in the composition only when it is a required
+  child of a selected aggregate (A.14), or when its offer is bound to satisfy a need, including through the user's
+  recorded selection (one candidate of an ambiguous need, or the chosen members of a set need). There is no other way
+  in: a component nothing binds has no contract, and a host admits nothing without one (HLD-C §6.1 rule 1). Only a
+  component that is in must have its own needs satisfied. So the needs at an aggregate's boundary are exactly the
+  needs of its selected descendants that nothing inside it satisfies, and they follow from which of its capabilities
+  are used. No need is tied to an offer by declaration.
+- **An exposed capability must be real.** When a composition selects the aggregate and no descendant available to the
+  composer offers an exposed capability, the composer refuses it, naming the aggregate and the capability.
+- **Level of detail is a view.** A projection may draw an aggregate collapsed, with its `offers`, its `exposes` and its
+  boundary needs, or expanded, with each descendant and its own offers and needs. The claim always carries the full
+  facts; the abstraction limits only what outside consumers may bind to.
+- **Canonical hash.** `exposes` is part of the claim and of its canonical hash (`ClaimHash`). Its list order is part of
+  the claim. A claim without `exposes` serializes exactly as before, so no existing claim hash moves.
+
+Example: a Foundry aggregate publishes agent runs and composition runs, which two of its children offer.
+
+```yaml
+# Foundry (aggregate)
+child_claims:
+  - { claim_uri: urn:unfurl:foundry:agent-runtime, required: false }
+  - { claim_uri: urn:unfurl:foundry:composition-runtime, required: false }
+exposes:
+  - { capability: agent.run }
+  - { capability: composition.run }
+
+# urn:unfurl:foundry:agent-runtime (child)
+offers:  [ agent.run ]
+dependencies:
+  needs: [ durable-execution-store@v1, model-registry-store@v1, model-provider-adapter@v1?cardinality=many ]
+```
+
+A consumer that needs only `agent.run` binds to the agent-runtime child, which is the contract's provider. Its needs
+enter the composition: one durable execution store, one model registry store, and the provider adapters the user
+selects, each bound by its own contract. The composition-runtime child and its composition-run store do not enter.
 
 ---
 
@@ -627,6 +714,9 @@ runtime_binding:
     base_url: uri?                # direct value allowed for non-secret endpoint
     base_url_ref: config_ref?     # preferred for environment-specific endpoint
     credentials_ref: secret_ref?  # reference only; never inline secrets
+    host:                         # proposed 2026-12-08 (HLD-C §6.1, rule 7 amendment); in_process only
+      claim_uri: uri              # the host this provider is placed on, from the deployment's placement
+      claim_version: semver       # absent: the contract's consumer hosts it (rule 7 as implemented)
 
   consumer_instance:              # optional but recommended
     component_uri: uri            # MUST match contract consumer claim_uri when present
@@ -681,7 +771,10 @@ Rules:
   `<service_root>/dcp/<provider_capability>`, where `<provider_capability>` is the contract's
   `binding.provider_capability`. The service root is never configured separately: it is that endpoint with the
   `/dcp/<provider_capability>` suffix removed.
-- An `in_process` provider has no endpoint: it is reached through its host, the contract's consumer party. Providers
+- An `in_process` provider has no endpoint: it is reached through its host, the contract's consumer party.
+  Proposed (2026-12-08): the host is `provider_instance.host` when present, and the consumer is then the host or a
+  component admitted on the same host (HLD-C §6.1, rule 7 amendment). `host` is valid only with `in_process`, and it
+  is left out of serialization when absent, so existing bindings keep their bytes. Providers
   with `external_saas` or `webapp` kind are not DCP-HTTP invocable. Their bindings carry config and secret references,
   not a DCP endpoint.
 - A provider whose offer is `external_protocol` (A.6) is not DCP-HTTP invocable either, whatever its `deployment_kind`.
@@ -1333,6 +1426,9 @@ Claim:
 - `faults` present; every declared fault affects at least one need, offer, or constraint.
 - `child_claims`, when present: each entry names a `claim_uri` and writes `required`; no `claim_uri` twice or equal to
   the claim's own `identity.uri`; not together with the containment bridge (A.14).
+- `exposes`, when present: each entry names a capability once; none is also in `offers`; the claim declares
+  `child_claims` (A.15).
+- A dependency URI's `cardinality` qualifier, when present, is `many` (A.15); any other value is invalid.
 - Faults with parent impact require a propagation condition.
 - `kind == intelligent_component` => `negotiation_surface` present.
 - Concern identifiers unique within the claim.
@@ -1412,6 +1508,7 @@ reports anything else as a diagnostic. Studio shows the affected content as unav
 | 5 | Faults | A.10: `propagation.parent_impact`, `propagates_when`, `remediation.allowed_actions` | **Resolved 2026-11-26.** `fault.schema.yaml`, `claim.schema.yaml`, `DCP-FAULTS.md`, `elements/faults.md` and the examples follow A.10; the schema's former `default_action`, `parent_visible_when`, `remediation.boundary` and `{kind, name}` affects are dropped, and A.10's block now writes the upper-case wire values the codecs read | `fault/*` and `ClaimValidator` follow A.10; unchanged, so no claim hash moved | (was Resilience & Faults) |
 | 6 | This document itself | **Resolved 2026-11-25:** this copy is authoritative; `dcp/docs/HLD-C2-dcp-schema-spec-updated.md` points here | n/a | n/a | (was every row above) |
 | 7 | Aggregate claims | A.14 `child_claims: [{claim_uri, required, description?}]` | **Resolved 2026-11-27.** `claim.schema.yaml` and `examples/aggregate-dcp.yaml` follow A.14; the example's former `role` is its `description` | `claim/ChildClaim` and `Claim.childClaims` follow A.14; `ClaimValidator` checks the rules; `DcpProjectionProjector` reads `child_claims` before the bridge | (was containment of aggregate components) |
+| 8 | Exposed capabilities | A.15 `exposes: [{capability, description?}]`, nested visibility, the satisfying component as provider, ambiguity selected by the user, set needs (`cardinality=many`) and the composition rule; C `provider_instance.host` with the HLD-C §6.1 rule 7 amendment | not defined | not defined | Needs that follow from the capabilities used (Foundry runtime configuration from the composition) |
 
 **Fields DCP does not define yet:**
 
