@@ -1953,10 +1953,19 @@ unverified contracts: no `admit` overload takes them. The host's broker is built
 3. **Consumer is this host.** `c.contract.parties.consumer` (claim URI and version) must equal `host` → else
    `CONSUMER_MISMATCH`, naming both identities. The composer authors the consumer party of a contract whose provider is
    hosted in-process as the hosting service's claim identity (HLD-C §6.1 rule 7), so a contract compiled for a
-   different consumer, or with a placeholder consumer, is never registered here.
+   different consumer, or with a placeholder consumer, is never registered here. Proposed (2026-12-08, not
+   implemented): HLD-C §6.1's rule 7 amendment adds the binding's `provider_instance.host` (`HOST_MISMATCH` when it is
+   not this host) and accepts a consumer that is a component this host admits from the same verified set, wired in
+   dependency order (`HOSTED_DEPENDENCY_CYCLE`). Absent `host`, this step is unchanged.
 4. `binding = bindings.get(c.contractId)` validated with `RuntimeBindingValidator` against `c.contract`; invalid or
    disabled → `RUNTIME_BINDING_INVALID` / `RUNTIME_BINDING_DISABLED`. Its `consumer_instance` component URI and version
-   must also equal `host` → else `CONSUMER_MISMATCH`. Then the effective configuration is built from the packaged
+   must also equal `host` → else `CONSUMER_MISMATCH`. Proposed (2026-12-08, with the step 3 amendment; not
+   implemented): the two checks separate. The binding's `consumer_instance` must equal the contract's consumer party,
+   the logical consumer (HLD-C2 C already requires this of every binding) → else `CONSUMER_MISMATCH`; and the
+   binding's placement, `provider_instance.host`, must equal `host` → else `HOST_MISMATCH`. When `host` is absent the
+   placement is the consumer, so both checks reduce to today's single check that `consumer_instance` is `host`. A
+   child-to-store binding, whose consumer is the child and whose placement is the host, then passes steps 3 and 4
+   alike. Then the effective configuration is built from the packaged
    `META-INF/unfurl-config.yaml` and the binding (*Component configuration*), resolving references through the host's
    `ConfigResolver`; any failure → the `CONFIG_*` codes, all collected.
 5. `d = broker.present(claim, providerCapability, startup)`; require `ACCEPT` whose matched id and version equal `c` →

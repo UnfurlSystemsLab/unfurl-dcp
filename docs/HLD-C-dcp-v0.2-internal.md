@@ -478,6 +478,34 @@ operations reach its own callers (Foundry: agent tools; Flow: workflow capabilit
    the host's configuration resolver, which may be backed by mounted files, Kubernetes ConfigMaps, or a configuration
    service. The result is checked by the same rules and fixed for the life of the admission.
 
+**Proposed amendment to rule 7 (2026-12-08, with HLD-C2 A.15; not implemented).** Rule 7 assumes that the component
+needing a hosted provider is the host itself. With aggregates (HLD-C2 A.15), it is often another hosted component, such
+as Foundry's agent runtime needing a store while both run in Foundry's server. A contract names the component whose
+need it satisfies, and where things run stays out of the contract:
+
+- **The consumer party is the logical consumer.** A contract's consumer is the component whose need it satisfies. Only
+  for a need of the composition itself (a root need, as for Foundry's tool components today) is the consumer the host
+  the provider is placed on, as rule 7 says now. The composer never replaces a component consumer with a host, so the
+  same signed contract holds for every placement.
+- **Placement is in the runtime binding.** An in-process provider's binding names its host in
+  `provider_instance.host` (HLD-C2 C), taken from the deployment's placement (unfurl-deployment HLD-D §6.2a). When it is
+  absent, the host is the contract's consumer, which is rule 7 as it stands. The binding's `consumer_instance` keeps
+  naming the contract's consumer, the logical consumer, so a host checks two things separately: the consumer instance
+  against the contract's consumer, and the placement against itself (Java LLD admission steps 3 and 4).
+- **A host admits what is placed on it.** It admits an in-process contract only when the binding's host is its packaged
+  identity (`HOST_MISMATCH` otherwise), and only when the consumer is either the host itself or a component this host
+  admits from the same verified set (`CONSUMER_MISMATCH` otherwise, naming both). A placeholder consumer is still
+  refused. A consumer running elsewhere reaches a hosted provider only through a served, out-of-process binding,
+  authenticated per call under the identity rules.
+- **Co-hosted wiring follows the contract.** When the consumer is a co-hosted component, the host gives the provider's
+  accepted instance to the consumer's activation for that need, in the need's port shape. The consumer never looks a
+  provider up. The host admits providers before their consumers. A cycle among co-hosted contracts refuses the whole
+  set (`HOSTED_DEPENDENCY_CYCLE`), and rule 6 still applies to the whole set.
+- **Calls carry both identities.** A co-hosted call carries the logical consumer as the consumer component, which is
+  what a provider that checks its caller sees, and the host as the hosting instance, for audit.
+- **Compatibility.** A contract whose consumer is the host, with no `host` in its binding, is admitted exactly as today.
+  No existing contract or binding changes bytes.
+
 ---
 
 ## 6A. Transport bindings — DCP is transport-agnostic by design
