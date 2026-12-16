@@ -76,6 +76,17 @@ identity:
 
 Rules:
 - `uri` is the identifier other claims and contracts reference. It MUST NOT change across versions; `version` carries the version.
+- **One component per identity in a composition.** A composition holds at most one component with a given `uri`,
+  whatever its `version` or artifact. Two such components offer the same capabilities as the same provider, so every
+  contract that names that provider is ambiguous, and a host refuses the second frozen contract for the same
+  provider and capability. This is a conflict, not an ambiguity the user resolves by choosing a provider (A.15): both
+  candidates claim to be the same component. The composer refuses the second component when it is selected (added,
+  or named as a replacement), naming the identity and both components, and composes nothing for it. The user keeps
+  one: removes the other, or replaces it with the one they want. A composition that already holds two (selected
+  before this rule) is refused at compile with the same identity conflict, and its projection names it so the user
+  can remove one. A catalog may still hold several entries with one `uri` (versions, or alternative builds); the
+  rule is about what one composition selects. The same artifact (the same bytes) selected under two catalog names is
+  one component, not two, so it is not a conflict.
 - `kind == intelligent_component` REQUIRES `negotiation_surface` (A.8) to be present.
 
 ### A.3 domain (required) — the heart of the claim
@@ -1437,6 +1448,8 @@ Claim:
 
 Contract:
 - Exactly two parties; claim versions pinned.
+- At most one frozen contract per provider (`claim_uri`, `claim_version`) and `provider_capability`; a host refuses
+  a second (A.2, one component per identity).
 - `in_process` transport only when co-packaged.
 - Provenance consistency (c2c=>model_id, h2c=>human_in_loop).
 - `trust.tier` consistent with `provenance.authored_by`.
@@ -1456,6 +1469,8 @@ Manifest:
 
 Cross-schema:
 - A manifest's component MUST have a corresponding claim.
+- A composition holds at most one component per `identity.uri` (A.2); a second is an identity conflict, refused when
+  it is selected and again at compile.
 - An offer referenced by a contract `binding.provider_capability` MUST exist in the provider's claim at a version satisfying the constraint.
 - A documentation projection may expose only capabilities backed by accepted contracts, active runtime bindings, and
   host-registered capabilities, and every exposed capability must have explicit request/response schema refs.
