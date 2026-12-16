@@ -43,6 +43,12 @@ public enum ErrorCode {
     CLAIM_API_DOCUMENT_INVALID,
     /** An aggregate's {@code child_claims} entry breaks a DCP HLD-C2 A.14 rule. */
     CLAIM_CHILD_CLAIM_INVALID,
+    /**
+     * A claim's {@code authored_configuration} breaks a DCP HLD-C2 A.16 rule: a malformed format or export path
+     * ({@code ClaimValidator}), or an export path that is not a protected {@code GET} operation of the claim's own API
+     * documents ({@code ClaimArtifactValidator}).
+     */
+    CLAIM_AUTHORED_CONFIGURATION_INVALID,
     ARTIFACT_REF_INVALID,
     // Shipped documentation artifacts, checked by ClaimArtifactValidator, which holds the bytes.
     ARTIFACT_UNAVAILABLE,

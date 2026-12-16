@@ -74,6 +74,7 @@ public final class ClaimValidator {
         }
         validateApiDocuments(claim.apiDocuments(), diagnostics);
         validateChildClaims(claim, diagnostics);
+        validateAuthoredConfiguration(claim, diagnostics);
         validateDependencies(claim.dependencies(), diagnostics);
         validateIntegrationPorts(claim.integrationPorts(), diagnostics);
         validateFaults(claim, diagnostics);
@@ -308,6 +309,29 @@ public final class ClaimValidator {
             diagnostics.add(Diagnostic.error(ErrorCode.CLAIM_CHILD_CLAIM_INVALID,
                     "declare the children in child_claims or in the metadata.extensions containment bridge, not both",
                     "child_claims"));
+        }
+    }
+
+    /**
+     * Helper: validates the claim's {@code authored_configuration} (DCP HLD-C2 A.16) on the claim alone: a format on the
+     * A.16 pattern and two distinct absolute product routes. A claim that declares it must also ship {@code api_documents},
+     * because both routes must be their operations; whether they are, and whether they are protected, needs the
+     * documents' bytes and is checked by {@code ClaimArtifactValidator}.
+     */
+    private void validateAuthoredConfiguration(Claim claim, List<Diagnostic> diagnostics) {
+        AuthoredConfiguration declared = claim.authoredConfiguration();
+        if (declared == null) {
+            return;
+        }
+        String violation = declared.shapeViolation();
+        if (violation != null) {
+            diagnostics.add(Diagnostic.error(ErrorCode.CLAIM_AUTHORED_CONFIGURATION_INVALID, violation,
+                    "authored_configuration"));
+        }
+        if (claim.apiDocuments().isEmpty()) {
+            diagnostics.add(Diagnostic.error(ErrorCode.CLAIM_AUTHORED_CONFIGURATION_INVALID,
+                    "export_path and seed_status_path must be operations of this claim's api_documents, and it declares none",
+                    "authored_configuration.export_path"));
         }
     }
 
