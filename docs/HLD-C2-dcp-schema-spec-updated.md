@@ -625,16 +625,18 @@ configuration, and seed it again at start, declares so:
 
 ```yaml
 authored_configuration:
-  format: string        # required; the component's format name and major version, e.g. foundry-authored@1
-  export_path: string   # required; a GET operation of this component's api_documents (A.13)
+  format: string            # required; the component's format name and major version, e.g. foundry-authored@1
+  export_path: string       # required; a GET operation of this component's api_documents (A.13)
+  seed_status_path: string  # required; a GET operation of this component's api_documents (A.13)
 ```
 
 Rules:
 - `format` matches `[a-z0-9][a-z0-9.-]*@[1-9][0-9]*`. Its meaning belongs to the component; a composer treats it as
   an opaque name and compares it for equality only.
-- `export_path` is the path of a `GET` operation in one of this component's `api_documents`, with
-  `x-dcp-access: protected`. Authored configuration is never public. The permission the route requires is the
-  component's own authorization, as for every protected product route.
+- `export_path` and `seed_status_path` are each the path of a `GET` operation in one of this component's
+  `api_documents`, with `x-dcp-access: protected`, and they differ. Authored configuration, and what was seeded, is
+  never public. The permission each route requires is the component's own authorization, as for every protected
+  product route.
 - Declaring it promises both halves, and a component that declares it implements both:
   - **Export.** `GET <export_path>` answers the export envelope: `{format, tenant, files: [{path, sha256,
     content_base64}]}`, for the caller's tenant, with `files` sorted by path and holding no secret value.
@@ -643,6 +645,13 @@ Rules:
     manifest's `contract_hash` against its verified root contract and each file's SHA-256, and creates the items only
     when its stores hold no authored configuration. It never overwrites authored configuration, and it reports whether
     the seed was applied.
+  - **Seed status.** `GET <seed_status_path>` answers what this start's seed did, as a JSON object of at most 4 KiB:
+    `{state, bundle_digest, recorded_digest}`. `state` is `NONE`, `APPLIED`, `ALREADY_APPLIED` or
+    `NOT_APPLIED_STORE_NOT_EMPTY`; `bundle_digest` is the delivered entry's digest, required for every state but `NONE`
+    and absent when no entry was delivered (a `NONE` for a delivered entry without files carries it);
+    `recorded_digest` is the digest the component's seed record names after this start (absent when it has none). A
+    deployment reads it after an apply, so the seed's outcome is observed without reading a component's own readiness
+    report, whose shape is the component's.
 - The envelope, manifest, canonical forms, seed states and failure codes are specified in unfurl-fabric
   `HLD-authored-configuration-export.md`, which owns the export. DCP fixes only the declaration and the promise.
 - The component that serves `export_path` declares it. In an aggregate, a parent never declares it for a child.
@@ -1507,8 +1516,9 @@ Cross-schema:
 - `http` entries that share a service root pin one provider component (G.1).
 - An HTTP-served binding's endpoint has the shape `<service_root>/dcp/<provider_capability>` (C, G.3).
 - A visibility policy that makes a documented entry's offer lack `documentation` is a documentation gap (G.1).
-- `authored_configuration.export_path` names a `GET` operation of the same claim's `api_documents` whose `x-dcp-access`
-  is `protected`, and `authored_configuration.format` matches A.16's pattern (A.16).
+- `authored_configuration.export_path` and `authored_configuration.seed_status_path` each name a `GET` operation of
+  the same claim's `api_documents` whose `x-dcp-access` is `protected`, and differ; `authored_configuration.format`
+  matches A.16's pattern (A.16).
 - `action_context`, when present, must stay on the design-time path and must not be serialized into runtime invocation
   payloads or used as a substitute for contract/runtime-binding fields.
 
