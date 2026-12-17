@@ -770,7 +770,7 @@ runtime_binding:
     base_url: uri?                # direct value allowed for non-secret endpoint
     base_url_ref: config_ref?     # preferred for environment-specific endpoint
     credentials_ref: secret_ref?  # reference only; never inline secrets
-    host:                         # proposed 2026-12-08 (HLD-C §6.1, rule 7 amendment); in_process only
+    host:                         # 2026-12-08, implemented 2026-12-17 (HLD-C §6.1, rule 7 amendment); in_process only
       claim_uri: uri              # the host this provider is placed on, from the deployment's placement
       claim_version: semver       # absent: the contract's consumer hosts it (rule 7 as implemented)
 
@@ -828,7 +828,7 @@ Rules:
   `binding.provider_capability`. The service root is never configured separately: it is that endpoint with the
   `/dcp/<provider_capability>` suffix removed.
 - An `in_process` provider has no endpoint: it is reached through its host, the contract's consumer party.
-  Proposed (2026-12-08): the host is `provider_instance.host` when present, and the consumer is then the host or a
+  Since 2026-12-08 (implemented 2026-12-17): the host is `provider_instance.host` when present, and the consumer is then the host or a
   component admitted on the same host (HLD-C §6.1, rule 7 amendment). `host` is valid only with `in_process`, and it
   is left out of serialization when absent, so existing bindings keep their bytes. Providers
   with `external_saas` or `webapp` kind are not DCP-HTTP invocable. Their bindings carry config and secret references,

@@ -86,6 +86,12 @@ public final class RuntimeBindingValidator {
             }
             endpointShape(binding, contract).ifPresent(diagnostics::add);
         }
+        // HLD-C2 C: a host placement means the provider runs inside that host, so only an in_process provider has one.
+        if (binding.providerInstance() != null && binding.providerInstance().host() != null
+                && binding.providerInstance().deploymentKind() != DeploymentKind.IN_PROCESS) {
+            diagnostics.add(Diagnostic.error(ErrorCode.VALIDATION_FAILED,
+                    "provider_instance.host is valid only with deployment_kind in_process", "provider_instance.host"));
+        }
         if (binding.providerInstance() != null && binding.providerInstance().baseUrl() != null && binding.providerInstance().baseUrlRef() != null) {
             diagnostics.add(Diagnostic.error(ErrorCode.VALIDATION_FAILED, "base_url and base_url_ref are mutually exclusive", "provider_instance"));
         }

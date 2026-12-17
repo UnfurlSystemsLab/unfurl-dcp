@@ -9,6 +9,10 @@ import com.unfurl.substrate.composition.ContractInvocation;
 import com.unfurl.substrate.composition.ContractInvocationResult;
 import com.unfurl.substrate.policy.ExecutionContext;
 
+import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -88,6 +92,55 @@ public final class ComponentScope {
             }
             return new ScopedInvocable(invocable);
         };
+    }
+
+    /**
+     * Decorator (dynamic Proxy): a co-hosted port whose every call runs in this component's scope, so a consumer calling
+     * a provider's port runs the provider's code under the provider's loader (LLD, <em>Co-hosted providers</em>). What
+     * the provider throws reaches the caller unwrapped. {@code equals}, {@code hashCode} and {@code toString} are the
+     * proxy's own, so the provider's implementation is never exposed through them.
+     *
+     * @param type     a public interface of the shared API layer, already checked by the host
+     * @param instance the provider's instance of {@code type}
+     * @return the scoped port, an instance of {@code type}
+     */
+    <T> T scopedPort(Class<T> type, T instance) {
+        Objects.requireNonNull(instance, "instance");
+        InvocationHandler handler = new ScopedPort(type, instance);
+        return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class<?>[] {type}, handler));
+    }
+
+    /** Invocation handler of {@link #scopedPort}: identity methods stay on the proxy, every port method runs in scope. */
+    private final class ScopedPort implements InvocationHandler {
+        private final Class<?> type;
+        private final Object delegate;
+
+        private ScopedPort(Class<?> type, Object delegate) {
+            this.type = type;
+            this.delegate = delegate;
+        }
+
+        /** Routes one call: {@code Object} methods on the proxy itself, interface methods to the provider in scope. */
+        @Override public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
+            if (method.getDeclaringClass() == Object.class) {
+                return switch (method.getName()) {
+                    case "equals" -> proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    default -> "co-hosted port " + type.getName();
+                };
+            }
+            Thread thread = Thread.currentThread();
+            ClassLoader previous = thread.getContextClassLoader();
+            thread.setContextClassLoader(loader);
+            try {
+                return method.invoke(delegate, args);
+            } catch (InvocationTargetException thrown) {
+                // The provider's own exception, exactly as it threw it; a checked one is declared by the port method.
+                throw thrown.getCause();
+            } finally {
+                thread.setContextClassLoader(previous);
+            }
+        }
     }
 
     /** Decorator: runs each invocation of a component's invocable in scope. */

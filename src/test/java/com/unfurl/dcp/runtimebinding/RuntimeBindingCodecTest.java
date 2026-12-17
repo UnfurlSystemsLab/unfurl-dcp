@@ -38,6 +38,25 @@ class RuntimeBindingCodecTest {
         assertThat(read.byContractId()).containsOnlyKeys(URI.create("urn:contract:root"), URI.create("urn:contract:a"));
     }
 
+    /**
+     * {@code provider_instance.host} (HLD-C2 C, rule 7 amendment) round-trips as {@code host: {claim_uri, claim_version}},
+     * and a binding without it writes no {@code host} key, so existing bindings keep their bytes.
+     */
+    @Test
+    void writesAHostPlacementOnlyWhenPresent() {
+        RuntimeBinding placed = placed(binding("urn:binding:a", "urn:contract:a", Map.of()),
+                new ProviderHost(URI.create("urn:foundry"), "0.4.0"));
+        RuntimeBindingSet withHost = new RuntimeBindingSet(null, null, null, List.of(placed));
+        RuntimeBindingSet without = new RuntimeBindingSet(null, null, null,
+                List.of(binding("urn:binding:a", "urn:contract:a", Map.of())));
+
+        byte[] yaml = RuntimeBindingCodec.write(withHost);
+
+        assertThat(RuntimeBindingCodec.read(yaml)).isEqualTo(withHost);
+        assertThat(new String(yaml, StandardCharsets.UTF_8)).contains("claim_uri: urn:foundry").contains("claim_version: 0.4.0");
+        assertThat(new String(RuntimeBindingCodec.write(without), StandardCharsets.UTF_8)).doesNotContain("host:");
+    }
+
     /** A host overlay holds only its own bindings: no root, and the informational fields may be absent. */
     @Test
     void readsASubsetWithoutARoot() {
@@ -93,6 +112,16 @@ class RuntimeBindingCodecTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining(rule)
                 .hasMessageNotContaining("SECRET-VALUE");
+    }
+
+    /** Returns the binding with its provider placed on {@code host}. */
+    private static RuntimeBinding placed(RuntimeBinding binding, ProviderHost host) {
+        ProviderInstance p = binding.providerInstance();
+        return new RuntimeBinding(binding.bindingId(), binding.contractId(), binding.contractVersion(), binding.targetEnvironment(),
+                new ProviderInstance(p.componentUri(), p.componentVersion(), p.instanceName(), p.deploymentKind(), p.baseUrl(),
+                        p.baseUrlRef(), p.credentialsRef(), host),
+                binding.consumerInstance(), binding.runtimePolicy(), binding.configuration(), binding.deploymentControls(),
+                binding.lifecycle(), binding.metadata());
     }
 
     private static RuntimeBinding binding(String id, String contract, Map<String, Object> values) {

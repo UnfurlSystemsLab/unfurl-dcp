@@ -134,6 +134,28 @@ class RuntimeBindingValidatorTest {
                 .anySatisfy(diagnostic -> assertThat(diagnostic.code()).isEqualTo(ErrorCode.BINDING_INLINE_SECRET));
     }
 
+    /** A host placement is valid only for an in_process provider (HLD-C2 C, rule 7 amendment). */
+    @Test
+    void acceptsAHostPlacementOnlyForAnInProcessProvider() {
+        ProviderHost host = new ProviderHost(URI.create("urn:foundry"), "0.4.0");
+        RuntimeBinding inProcess = withProvider(validBinding(new Configuration(Map.of())),
+                new ProviderInstance(URI.create("urn:provider"), "1.0.0", "provider", DeploymentKind.IN_PROCESS, null, null, null, host));
+        RuntimeBinding container = withProvider(validBinding(new Configuration(Map.of())),
+                new ProviderInstance(URI.create("urn:provider"), "1.0.0", "provider", DeploymentKind.CONTAINER, null, null, null, host));
+
+        assertThat(validator.validate(inProcess, Fixtures.validContract()).diagnostics())
+                .noneSatisfy(diagnostic -> assertThat(diagnostic.fieldPath()).isEqualTo("provider_instance.host"));
+        assertThat(validator.validate(container, Fixtures.validContract()).diagnostics())
+                .anySatisfy(diagnostic -> assertThat(diagnostic.fieldPath()).isEqualTo("provider_instance.host"));
+    }
+
+    /** Returns the binding with another provider instance. */
+    private static RuntimeBinding withProvider(RuntimeBinding binding, ProviderInstance provider) {
+        return new RuntimeBinding(binding.bindingId(), binding.contractId(), binding.contractVersion(), binding.targetEnvironment(),
+                provider, binding.consumerInstance(), binding.runtimePolicy(), binding.configuration(),
+                binding.deploymentControls(), binding.lifecycle(), binding.metadata());
+    }
+
     private RuntimeBinding validBinding(Configuration configuration) {
         return binding("urn:binding", configuration, null);
     }

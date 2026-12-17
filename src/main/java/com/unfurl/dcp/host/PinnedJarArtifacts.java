@@ -92,6 +92,14 @@ public final class PinnedJarArtifacts implements AutoCloseable {
     }
 
     /**
+     * Returns the shared API boundary these artifacts were inspected against, so the host can check that a co-hosted
+     * port type is a shared-API interface (LLD, <em>Co-hosted providers</em>).
+     */
+    SharedApi sharedApi() {
+        return shared;
+    }
+
+    /**
      * Stage 1: inspects the delivered jars against the verified contracts' pins, without running any component code.
      *
      * @param jars      the delivered jar files; extras are ignored and reported
