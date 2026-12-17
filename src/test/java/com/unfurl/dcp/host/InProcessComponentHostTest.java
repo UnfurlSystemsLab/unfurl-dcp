@@ -245,6 +245,8 @@ class InProcessComponentHostTest {
         refused(HostFailureCode.RUNTIME_BINDING_INVALID, setup -> setup.omitBindings = true);
         refused(HostFailureCode.RUNTIME_BINDING_INVALID, setup -> setup.bindingProviderVersion = "2.0.0");
         refused(HostFailureCode.RUNTIME_BINDING_DISABLED, setup -> setup.enabled = false);
+        // Disabled the way Fabric's --disable-binding writes it: runtime_policy.enabled false, lifecycle untouched.
+        refused(HostFailureCode.RUNTIME_BINDING_DISABLED, setup -> setup.policyEnabled = false);
         refused(HostFailureCode.CONFIG_REQUIRED_MISSING, setup -> setup.values = Map.of("sessionRef", "secret://demo/session"));
         refused(HostFailureCode.CONFIG_OVERRIDE_WIDENS, setup -> setup.values = with(VALUES, "maxRows", 500));
         refused(HostFailureCode.CONFIG_INVALID, setup -> setup.configYaml = "config_version: 7\n");
@@ -424,6 +426,7 @@ class InProcessComponentHostTest {
         private Party bindingConsumer = HOST;
         private String bindingProviderVersion = "1.0.0";
         private boolean enabled = true;
+        private boolean policyEnabled = true;
         private boolean pinContracts = true;
         private boolean omitBindings;
         private boolean remoteContract;
@@ -485,7 +488,7 @@ class InProcessComponentHostTest {
                         new TargetEnvironment("test"),
                         new ProviderInstance(URI.create("urn:provider"), bindingProviderVersion, "provider", DeploymentKind.IN_PROCESS, null, null, null),
                         new ConsumerInstance(bindingConsumer.claimUri(), bindingConsumer.claimVersion(), "host"),
-                        new RuntimePolicy(true, 1000, "test", true), new Configuration(values), new DeploymentControls(Map.of()),
+                        new RuntimePolicy(policyEnabled, 1000, "test", true), new Configuration(values), new DeploymentControls(Map.of()),
                         new Lifecycle(enabled), null));
             }
             return bindings;

@@ -253,6 +253,20 @@ class CoHostedProvidersTest {
         assertThat(CoHostedPorts.constructed).hasValue(0);
     }
 
+    /**
+     * A co-hosted edge disabled the way Fabric's {@code --disable-binding} writes it, {@code runtime_policy.enabled: false}
+     * with its lifecycle left enabled, is refused before any component code runs: no port is constructed, so none is
+     * wired into the runtime or invoked (DCP HLD-C2 C; LLD, In-Process Component Host, step 4).
+     */
+    @Test
+    void refusesACoHostedEdgeWhoseRuntimePolicyIsDisabled() throws Exception {
+        Setup setup = new Setup();
+        setup.runtimePolicyDisabled.add("urn:contract:store-a");
+
+        assertRefused(setup, HostFailureCode.RUNTIME_BINDING_DISABLED, "urn:contract:store-a@1.0.0");
+        assertThat(CoHostedPorts.constructed).hasValue(0);
+    }
+
     /** A host-consumed contract may name this host as the placement explicitly. */
     @Test
     void acceptsTheHostItselfAsAnExplicitPlacement() throws Exception {
@@ -378,6 +392,8 @@ class CoHostedProvidersTest {
         boolean session;
         /** Binding configuration values per contract id; none by default. */
         final Map<String, Map<String, Object>> valuesOf = new LinkedHashMap<>();
+        /** Contract ids whose binding has {@code runtime_policy.enabled: false}; every lifecycle stays enabled. */
+        final Set<String> runtimePolicyDisabled = new java.util.LinkedHashSet<>();
         private final Map<Party, Path> jars = new LinkedHashMap<>();
         private final Map<Party, ProviderArtifactPin> pins = new LinkedHashMap<>();
         private VerifiedContracts contracts;
@@ -457,7 +473,8 @@ class CoHostedProvidersTest {
                         new ProviderInstance(provider.claimUri(), provider.claimVersion(), "provider", DeploymentKind.IN_PROCESS,
                                 null, null, null, placement),
                         new ConsumerInstance(consumer.claimUri(), consumer.claimVersion(), "consumer"),
-                        new RuntimePolicy(true, 1000, "test", true), new Configuration(valuesOf.getOrDefault(id, Map.of())),
+                        new RuntimePolicy(!runtimePolicyDisabled.contains(id), 1000, "test", true),
+                        new Configuration(valuesOf.getOrDefault(id, Map.of())),
                         new DeploymentControls(Map.of()), new Lifecycle(true), null));
             }
             return bindings;

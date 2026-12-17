@@ -1999,7 +1999,13 @@ unverified contracts: no `admit` overload takes them. The host's broker is built
    (`HOST_MISMATCH` when it is not this host) and accepts a consumer that is a component this host admits from the same
    verified set, wired in dependency order (`HOSTED_DEPENDENCY_CYCLE`). Absent `host`, this step is unchanged.
 4. `binding = bindings.get(c.contractId)` validated with `RuntimeBindingValidator` against `c.contract`; invalid or
-   disabled → `RUNTIME_BINDING_INVALID` / `RUNTIME_BINDING_DISABLED`. Its `consumer_instance` component URI and version
+   disabled → `RUNTIME_BINDING_INVALID` / `RUNTIME_BINDING_DISABLED`. Disabled means either of two flags:
+   - `runtime_policy.enabled` is false or the policy is absent. That is HLD-C2 C's switch and the one Fabric's
+     `--disable-binding` writes, leaving the lifecycle alone. It is read through `RuntimeBindingValidator.isEnabled`,
+     the predicate documentation shares for `BINDING_DISABLED`.
+   - The Java model's `lifecycle.enabled` is false or absent.
+
+   Its `consumer_instance` component URI and version
    must also equal `host` → else `CONSUMER_MISMATCH`. With the step 3 amendment (implemented 2026-12-17) the two
    checks separate. The binding's `consumer_instance` must equal the contract's consumer party,
    the logical consumer (HLD-C2 C already requires this of every binding) → else `CONSUMER_MISMATCH`; and the
@@ -2107,7 +2113,9 @@ validation so a binding made for another host or consumer is named as exactly th
 A present `host` that is not this host is `HOST_MISMATCH`, naming both. Any other consumer, or a co-hosted consumer
 without a `host` (absent means the consumer hosts it, and that consumer is not a host), is `CONSUMER_MISMATCH`, naming
 both. For both kinds the binding's `consumer_instance` must equal the contract's consumer party (`CONSUMER_MISMATCH`
-otherwise), which for a host-consumed contract is today's check that it is this host.
+otherwise), which for a host-consumed contract is today's check that it is this host. For both kinds, too, a disabled
+binding is `RUNTIME_BINDING_DISABLED` (step 4), refused before any component code runs. So a disabled co-hosted edge's
+port is never provided, wired into its consumer or invoked.
 
 **Order, before any code.** The co-hosted contracts form a graph of components, each consumer depending on its
 providers. Stage 1 ends by ordering the components providers first (Kahn's algorithm, ties broken by each component's
@@ -2238,7 +2246,7 @@ substrate LLD *Neutral host ports*). A component's activation adapts these to it
 | `PROVIDED_PORT_MISMATCH` | The consumer does not accept the capability, names another type, the type is not a shared-API interface, or `provide` returned another type. |
 | `CONFIG_*` | `REQUIRED_MISSING`, `SOURCE_AMBIGUOUS`, `KEY_UNKNOWN`, `KEY_FIXED`, `OVERRIDE_WIDENS`, `SECRET_INLINE`, `REF_UNRESOLVED`, `INVALID` (*Component configuration*). |
 | `HOST_DEPENDENCY_UNMET` | `owner=host` needs not declared by the activation or needing unbound port types; lists every gap. |
-| `RUNTIME_BINDING_INVALID` / `RUNTIME_BINDING_DISABLED` | The binding fails `RuntimeBindingValidator` for its contract, or is disabled. |
+| `RUNTIME_BINDING_INVALID` / `RUNTIME_BINDING_DISABLED` | The binding fails `RuntimeBindingValidator` for its contract, or is disabled: `runtime_policy.enabled` false or absent (`RuntimeBindingValidator.isEnabled`), or `lifecycle.enabled` false or absent. Host-consumed and co-hosted contracts alike. |
 | `REGISTRAR_SHAPE_UNSUPPORTED` | The component offers no registrar of the host's shape. |
 | `ADMISSION_REJECTED` | The broker's disposition is not `ACCEPT` or matches another contract; carries the `DispositionReason`. |
 

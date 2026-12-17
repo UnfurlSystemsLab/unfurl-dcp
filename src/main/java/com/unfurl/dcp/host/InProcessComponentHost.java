@@ -273,8 +273,17 @@ public final class InProcessComponentHost implements AutoCloseable {
                         bindingReport.diagnostics().stream().map(d -> d.code() + " at " + d.fieldPath())
                                 .collect(Collectors.joining("; ")));
             }
+            // Disabled either way is refused here, before any component code runs, for a host-consumed and a co-hosted
+            // edge alike, so a disabled edge's port is never provided, wired or invoked. runtime_policy.enabled is the
+            // documented switch (HLD-C2 C), and the one Fabric's --disable-binding writes while it keeps the lifecycle;
+            // lifecycle.enabled is the Java model's own flag (LLD, step 4).
+            if (!RuntimeBindingValidator.isEnabled(binding)) {
+                throw new ComponentHostException(HostFailureCode.RUNTIME_BINDING_DISABLED, subject,
+                        "the runtime binding is disabled: runtime_policy.enabled is false or absent");
+            }
             if (binding.lifecycle() == null || !binding.lifecycle().enabled()) {
-                throw new ComponentHostException(HostFailureCode.RUNTIME_BINDING_DISABLED, subject, "the runtime binding is disabled");
+                throw new ComponentHostException(HostFailureCode.RUNTIME_BINDING_DISABLED, subject,
+                        "the runtime binding is disabled: lifecycle.enabled is false or absent");
             }
             EffectiveConfiguration configuration = configuration(pin, binding, schemas, subject);
 

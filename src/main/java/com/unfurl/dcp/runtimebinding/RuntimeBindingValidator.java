@@ -140,6 +140,23 @@ public final class RuntimeBindingValidator {
     }
 
     /**
+     * Specification: whether a runtime binding is enabled, the one reading of {@code runtime_policy.enabled} (HLD-C2 C:
+     * "Runtime binding may disable a binding with {@code runtime_policy.enabled: false}"). This is the flag Fabric's
+     * {@code --disable-binding} writes. The runtime policy is required, so a binding without one is not enabled: its
+     * absence never switches an edge on.
+     *
+     * <p>Shared by every reader that must agree on it: the in-process host refuses a disabled binding before any component
+     * code runs (LLD, <em>In-Process Component Host</em>, step 4), and documentation reports it {@code BINDING_DISABLED}
+     * (HLD-C2 G.1).
+     *
+     * @param binding a runtime binding, possibly null
+     * @return true only when the binding has a runtime policy whose {@code enabled} is true
+     */
+    public static boolean isEnabled(RuntimeBinding binding) {
+        return binding != null && binding.runtimePolicy() != null && binding.runtimePolicy().enabled();
+    }
+
+    /**
      * Composite validator: walks an aggregate runtime binding tree through metadata child refs,
      * validating every binding against its loaded contract and applying the secret/firewall checks to
      * the full subtree. Missing child refs or cycles are hard errors because deployment packaging
