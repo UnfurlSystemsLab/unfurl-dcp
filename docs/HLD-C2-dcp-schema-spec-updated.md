@@ -544,8 +544,8 @@ Rules:
 
 ### A.15 exposes (optional) — what an aggregate publishes from its descendants
 
-Status: **proposed 2026-12-04, not implemented.** Divergence #8 (I.1) tracks it until the schema YAML and the Java
-model follow.
+Status: **proposed 2026-12-04, not implemented.** The grouping-aggregate rule was added on 2026-12-17 (ADR-003 D1).
+Divergence #8 (I.1) tracks the section until the schema YAML and the Java model follow.
 
 Every component with children is an aggregate, and aggregates nest. An aggregate chooses how much of its descendants'
 capabilities the outside sees: `exposes` lists the ones it publishes. Everything else its descendants offer stays
@@ -570,9 +570,11 @@ Rules:
   aggregate in the composition that contains the offering component but not X exposes that capability. So an offer is
   always visible inside its own aggregate, to its siblings and their descendants, and reaches further out only as far
   as each enclosing aggregate exposes it. A grandchild's capability reaches outside the top aggregate only when its
-  parent and the top aggregate both expose it. An aggregate that is not in the composition hides nothing.
-- **Using a descendant never brings its aggregate.** A child is a component in its own right, usable without any of its
-  parents: a retrieval component that Foundry contains can serve an embedded system that has no Foundry. A component
+  parent and the top aggregate both expose it. An aggregate that is not in the composition hides nothing, except a
+  grouping aggregate, whose boundary holds before it enters (*An aggregate that only groups deploys nothing*, below).
+- **Using a descendant never brings its aggregate.** A grouping aggregate is the one exception (below). A child is a
+  component in its own right, usable without any of its parents: a retrieval component that Foundry contains can serve
+  an embedded system that has no Foundry. A component
   brings only its own needs, and a claim never names a host or a running service. Where a component runs, and how it
   reaches its providers, are deployment decisions: host placement and the deployment policy (unfurl-deployment
   HLD-D-deployment-shape §6.2a), carried out and wired by the deploy emitter. Neither containment nor a need decides
@@ -603,6 +605,39 @@ Rules:
 - **Level of detail is a view.** A projection may draw an aggregate collapsed, with its `offers`, its `exposes` and its
   boundary needs, or expanded, with each descendant and its own offers and needs. The claim always carries the full
   facts; the abstraction limits only what outside consumers may bind to.
+- **An aggregate that only groups deploys nothing.** A **grouping aggregate** is a claim that declares `child_claims`,
+  no `offers`, and no dependencies to satisfy (A.5 `required` and `recommended`; `needs` and `optional` in the Java
+  model, divergence #3). It has no code and no artifact of its own. It names its members (A.14) and scopes what they
+  publish (`exposes`), and that is all it does.
+  - **It is never a contract party.** It offers nothing, so it is never a provider. It needs nothing, so it is never a
+    consumer. So no contract names it, and a host never admits it (HLD-C §6.1 rule 1).
+  - **It is never placed and has no deployment shape.** Placement and shapes belong to the components that run
+    (unfurl-deployment HLD-D-deployment-shape §6.2a). Packaging delivers nothing for it.
+  - **It still composes.** When it is in the composition, its required children enter too (A.14), and its `exposes`
+    scope their visibility, as for any aggregate. A grouping aggregate can be a child of another aggregate, so groups
+    nest to any depth.
+  - **It enters with its first member.** One that is an optional child never enters by itself, because nothing can
+    bind it. It enters with the first of its members that enters, whose offer is bound (rule *Needs come with the
+    components that are used*), and its required children then enter with it (A.14). So binding a member brings every
+    grouping aggregate between that member and the composition. This is the one exception to *Using a descendant never
+    brings its aggregate*. It costs nothing, because a grouping aggregate deploys nothing, and it keeps the group's
+    boundary.
+  - **Its boundary holds before it enters.** A member's offer satisfies a need of a component outside the grouping
+    aggregate only when the grouping aggregate exposes that capability, as *Visibility nests* requires, whether or not
+    it has entered yet: binding the member would bring it in. So a capability a group hides is never bound from outside
+    it, at any depth. Inside the group, its members see each other's offers as siblings do.
+  - **It is a component for A.2.** A composition holds at most one grouping aggregate per `identity.uri`, and the
+    composer refuses a second as an identity conflict.
+  - **The composition records it.** No contract pins its version, so the composer records each grouping aggregate it
+    composes with the composition, by `identity.uri`, `identity.version` and `ClaimHash`, as it records a user's
+    selection.
+  - **It declares nothing that only a running component has.** That means no emitted `faults` (A.10), no
+    `integration_ports` (A.9), no `api_documents` (A.13) and so no `authored_configuration` (A.16), and a `kind` other
+    than `intelligent_component` (A.8). A violation is `CLAIM_GROUPING_AGGREGATE_INVALID`, naming the section.
+
+  This is how a published assembly is reused inside another composition. Its claim is a grouping aggregate, and its
+  members are the release's components, which the consuming composition composes and contracts itself (ADR-003 D1;
+  Fabric `LLD-fabric-studio-api`, "Published assemblies: extract into the current draft").
 - **Canonical hash.** `exposes` is part of the claim and of its canonical hash (`ClaimHash`). Its list order is part of
   the claim. A claim without `exposes` serializes exactly as before, so no existing claim hash moves.
 
@@ -1485,6 +1520,9 @@ Claim:
 - `exposes`, when present: each entry names a capability once; none is also in `offers`; the claim declares
   `child_claims` (A.15).
 - A dependency URI's `cardinality` qualifier, when present, is `many` (A.15); any other value is invalid.
+- A grouping aggregate (`child_claims`, no `offers`, no dependencies to satisfy) has no emitted faults, no
+  `integration_ports`, no `api_documents`, no `authored_configuration`, and is not an `intelligent_component`
+  (A.15).
 - Faults with parent impact require a propagation condition.
 - `kind == intelligent_component` => `negotiation_surface` present.
 - Concern identifiers unique within the claim.
@@ -1516,6 +1554,8 @@ Cross-schema:
 - A manifest's component MUST have a corresponding claim.
 - A composition holds at most one component per `identity.uri` (A.2); a second is an identity conflict, refused when
   it is selected and again at compile.
+- A grouping aggregate (A.15) is no contract's party. The composition records it by `ClaimHash`, because no contract
+  pins it.
 - An offer referenced by a contract `binding.provider_capability` MUST exist in the provider's claim at a version satisfying the constraint.
 - A documentation projection may expose only capabilities backed by accepted contracts, active runtime bindings, and
   host-registered capabilities, and every exposed capability must have explicit request/response schema refs.
@@ -1571,7 +1611,7 @@ reports anything else as a diagnostic. Studio shows the affected content as unav
 | 5 | Faults | A.10: `propagation.parent_impact`, `propagates_when`, `remediation.allowed_actions` | **Resolved 2026-11-26.** `fault.schema.yaml`, `claim.schema.yaml`, `DCP-FAULTS.md`, `elements/faults.md` and the examples follow A.10; the schema's former `default_action`, `parent_visible_when`, `remediation.boundary` and `{kind, name}` affects are dropped, and A.10's block now writes the upper-case wire values the codecs read | `fault/*` and `ClaimValidator` follow A.10; unchanged, so no claim hash moved | (was Resilience & Faults) |
 | 6 | This document itself | **Resolved 2026-11-25:** this copy is authoritative; `dcp/docs/HLD-C2-dcp-schema-spec-updated.md` points here | n/a | n/a | (was every row above) |
 | 7 | Aggregate claims | A.14 `child_claims: [{claim_uri, required, description?}]` | **Resolved 2026-11-27.** `claim.schema.yaml` and `examples/aggregate-dcp.yaml` follow A.14; the example's former `role` is its `description` | `claim/ChildClaim` and `Claim.childClaims` follow A.14; `ClaimValidator` checks the rules; `DcpProjectionProjector` reads `child_claims` before the bridge | (was containment of aggregate components) |
-| 8 | Exposed capabilities | A.15 `exposes: [{capability, description?}]`, nested visibility, the satisfying component as provider, ambiguity selected by the user, set needs (`cardinality=many`) and the composition rule; C `provider_instance.host` with the HLD-C §6.1 rule 7 amendment | not defined | not defined | Needs that follow from the capabilities used (Foundry runtime configuration from the composition) |
+| 8 | Exposed capabilities | A.15 `exposes: [{capability, description?}]`, nested visibility, the satisfying component as provider, ambiguity selected by the user, set needs (`cardinality=many`), the composition rule and the grouping aggregate (2026-12-17); C `provider_instance.host` with the HLD-C §6.1 rule 7 amendment | not defined | not defined | Needs that follow from the capabilities used (Foundry runtime configuration from the composition); reusing a published assembly inside another draft (ADR-003 D1) |
 
 **Fields DCP does not define yet:**
 
