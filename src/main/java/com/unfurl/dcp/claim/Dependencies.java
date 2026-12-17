@@ -2,7 +2,9 @@ package com.unfurl.dcp.claim;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Value Object: what a component depends on, as dependency URIs ({@code <capability>@<version>[?<qualifiers>]}),
@@ -32,6 +34,9 @@ public record Dependencies(
     public Dependencies(List<String> needs) {
         this(needs, List.of());
     }
+
+    /** The qualifier that limits a dependency to some deployment shapes (DCP HLD-C2 A.5.1). */
+    public static final String DEPLOYMENT_SHAPE = "deployment_shape";
 
     /**
      * Parser: the capability name of a dependency URI, the text before any {@code @version} or {@code ?qualifiers}.
@@ -69,19 +74,72 @@ public record Dependencies(
      * @return the owner, or the empty string when the URI is blank or carries no owner qualifier
      */
     public static String ownerOf(String dependency) {
-        if (dependency == null || dependency.isBlank()) {
-            return "";
+        return qualifierOf(dependency, "owner").orElse("");
+    }
+
+    /**
+     * Parser: the value of one qualifier of a dependency URI (DCP HLD-C2 A.5.1), the single reading every qualifier
+     * parser here shares. The first {@code key=} parameter in the {@code ?}-separated, {@code &}-delimited qualifiers
+     * wins; its value is trimmed. A key present with an empty value gives an empty string, so a caller can tell
+     * "written empty" from "absent".
+     *
+     * @param dependency a dependency URI, possibly null
+     * @param key        the qualifier key, without {@code =}
+     * @return the trimmed value, or empty when the URI is blank or has no such qualifier
+     */
+    public static Optional<String> qualifierOf(String dependency, String key) {
+        if (dependency == null || dependency.isBlank() || key == null || key.isEmpty()) {
+            return Optional.empty();
         }
         int query = dependency.indexOf('?');
         if (query < 0 || query == dependency.length() - 1) {
-            return "";
+            return Optional.empty();
         }
+        String prefix = key + "=";
         for (String part : dependency.substring(query + 1).split("&")) {
-            if (part.startsWith("owner=")) {
-                return part.substring("owner=".length()).trim();
+            if (part.startsWith(prefix)) {
+                return Optional.of(part.substring(prefix.length()).trim());
             }
         }
-        return "";
+        return Optional.empty();
+    }
+
+    /**
+     * Parser: the deployment shapes a dependency is limited to, from its {@code deployment_shape} qualifier (DCP HLD-C2
+     * A.5.1), in written order with each item trimmed. An empty list means the dependency applies in every shape.
+     * Items are returned as written, empty ones included, so {@link ClaimValidator} can report malformed values; a
+     * validated claim holds only well-formed, distinct names.
+     *
+     * <p>Example: {@code object-storage@v1?owner=customer-storage&deployment_shape=CONTAINERIZED_SERVICE} gives
+     * {@code [CONTAINERIZED_SERVICE]}.
+     *
+     * @param dependency a dependency URI, possibly null
+     * @return the listed shapes, or an empty list when the qualifier is absent
+     */
+    public static List<String> deploymentShapesOf(String dependency) {
+        Optional<String> value = qualifierOf(dependency, DEPLOYMENT_SHAPE);
+        if (value.isEmpty()) {
+            return List.of();
+        }
+        List<String> shapes = new ArrayList<>();
+        for (String item : value.get().split(",", -1)) {
+            shapes.add(item.trim());
+        }
+        return List.copyOf(shapes);
+    }
+
+    /**
+     * Rule: whether a dependency applies to a component deployed in {@code shape} (DCP HLD-C2 A.5.1). A dependency
+     * without a {@code deployment_shape} qualifier applies in every shape; otherwise only in the listed ones. Callers pass
+     * the shape the signed binding plan resolved for the component.
+     *
+     * @param dependency a dependency URI, possibly null
+     * @param shape      the component's resolved deployment shape name, e.g. {@code CONTAINERIZED_SERVICE}
+     * @return true when the dependency applies in that shape
+     */
+    public static boolean appliesInShape(String dependency, String shape) {
+        List<String> shapes = deploymentShapesOf(dependency);
+        return shapes.isEmpty() || shapes.contains(shape);
     }
 
     /**

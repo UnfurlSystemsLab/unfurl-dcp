@@ -217,6 +217,8 @@ public final class ClaimValidator {
     private static final List<String> SCHEMA_HINT_KEYS = List.of("input_schema", "output_schema");
     /** Kebab-case identifiers, as A.13 requires for api ids and surfaces. */
     private static final Pattern KEBAB = Pattern.compile("^[a-z0-9]+(-[a-z0-9]+)*$");
+    /** A deployment-shape name in a {@code deployment_shape} qualifier (DCP HLD-C2 A.5.1). */
+    private static final Pattern DEPLOYMENT_SHAPE_NAME = Pattern.compile("[A-Z][A-Z0-9]*(_[A-Z0-9]+)*");
 
     /**
      * Helper: validates an offer's documentation shape (DCP HLD-C2 A.6, A.12). Operations are non-empty with non-blank,
@@ -412,6 +414,46 @@ public final class ClaimValidator {
             diagnostics.add(Diagnostic.error(ErrorCode.CLAIM_MALFORMED,
                     "dependency " + capability + " is listed in both needs and optional; list it in one",
                     "dependencies.optional"));
+        }
+        for (int i = 0; i < dependencies.needs().size(); i++) {
+            validateDeploymentShape(dependencies.needs().get(i), "dependencies.needs[" + i + "]", diagnostics);
+        }
+        for (int i = 0; i < dependencies.optional().size(); i++) {
+            validateDeploymentShape(dependencies.optional().get(i), "dependencies.optional[" + i + "]", diagnostics);
+        }
+    }
+
+    /**
+     * Specification: a dependency's {@code deployment_shape} qualifier (DCP HLD-C2 A.5.1) is a non-empty list of
+     * distinct upper-snake-case names, and is written only on an externally owned dependency, because it narrows when a
+     * customer binding is required and must never change which components a composer connects. Only the syntax is
+     * checked; the shape vocabulary belongs to deployment resolution.
+     *
+     * @param dependency  the dependency URI.
+     * @param path        the field path for diagnostics.
+     * @param diagnostics the sink for errors.
+     */
+    private void validateDeploymentShape(String dependency, String path, List<Diagnostic> diagnostics) {
+        if (Dependencies.qualifierOf(dependency, Dependencies.DEPLOYMENT_SHAPE).isEmpty()) {
+            return;
+        }
+        List<String> shapes = Dependencies.deploymentShapesOf(dependency);
+        HashSet<String> seen = new HashSet<>();
+        for (String shape : shapes) {
+            if (!DEPLOYMENT_SHAPE_NAME.matcher(shape).matches()) {
+                diagnostics.add(Diagnostic.error(ErrorCode.CLAIM_MALFORMED,
+                        "deployment_shape of " + dependency + " must list upper-snake-case shape names, not '" + shape + "'",
+                        path));
+            } else if (!seen.add(shape)) {
+                diagnostics.add(Diagnostic.error(ErrorCode.CLAIM_MALFORMED,
+                        "deployment_shape of " + dependency + " lists " + shape + " twice", path));
+            }
+        }
+        if (!Dependencies.isExternallyOwned(dependency)) {
+            diagnostics.add(Diagnostic.error(ErrorCode.CLAIM_MALFORMED,
+                    "deployment_shape is allowed only on an externally owned dependency (owner=host, fabric or customer-*): "
+                            + dependency,
+                    path));
         }
     }
 
