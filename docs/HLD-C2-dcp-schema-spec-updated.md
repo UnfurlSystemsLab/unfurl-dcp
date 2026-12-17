@@ -57,6 +57,7 @@ metadata:            # A.11 required
 api_documents:       # A.13 optional; product HTTP API documents shipped with the component
 child_claims:        # A.14 optional; the components an aggregate component is built from
 exposes:             # A.15 optional; the descendants' capabilities an aggregate publishes
+authored_configuration: # A.16 optional; configuration the component's own UI or API authors, exported and seeded
 ```
 
 `artifact_ref` (A.12) is a shared value type used by `offers[].documentation` and `api_documents`; it is not a
@@ -625,6 +626,50 @@ dependencies:
 A consumer that needs only `agent.run` binds to the agent-runtime child, which is the contract's provider. Its needs
 enter the composition: one durable execution store, one model registry store, and the provider adapters the user
 selects, each bound by its own contract. The composition-runtime child and its composition-run store do not enter.
+
+### A.16 authored_configuration (optional)
+
+Some components are configured while they run, through their own UI or API: Foundry's Configurator creates agents and
+compositions and keeps them in Foundry's stores. That **authored configuration** is not part of any claim, contract or
+runtime binding, so it does not travel when an assembly is exported. A component that can export its authored
+configuration, and seed it again at start, declares so:
+
+```yaml
+authored_configuration:
+  format: string            # required; the component's format name and major version, e.g. foundry-authored@1
+  export_path: string       # required; a GET operation of this component's api_documents (A.13)
+  seed_status_path: string  # required; a GET operation of this component's api_documents (A.13)
+```
+
+Rules:
+- `format` matches `[a-z0-9][a-z0-9.-]*@[1-9][0-9]*`. Its meaning belongs to the component; a composer treats it as
+  an opaque name and compares it for equality only.
+- `export_path` and `seed_status_path` are each the path of a `GET` operation in one of this component's
+  `api_documents`, with `x-dcp-access: protected`, and they differ. Authored configuration, and what was seeded, is
+  never public. The permission each route requires is the component's own authorization, as for every protected
+  product route.
+- Declaring it promises both halves, and a component that declares it implements both:
+  - **Export.** `GET <export_path>` answers the export envelope: `{format, tenant, files: [{path, sha256,
+    content_base64}]}`, for the caller's tenant, with `files` sorted by path and holding no secret value.
+  - **Seed.** At start, the component seeds from the `configuration/` folder of its composition part when one is
+    delivered: it verifies the signed manifest against the trust keys it verifies its contracts with, checks the
+    manifest's `contract_hash` against its verified root contract and each file's SHA-256, and creates the items only
+    when its stores hold no authored configuration. It never overwrites authored configuration, and it reports whether
+    the seed was applied.
+  - **Seed status.** `GET <seed_status_path>` answers what this start's seed did, as a JSON object of at most 4 KiB:
+    `{state, bundle_digest, recorded_digest}`. `state` is `NONE`, `APPLIED`, `ALREADY_APPLIED` or
+    `NOT_APPLIED_STORE_NOT_EMPTY`; `bundle_digest` is the delivered entry's digest, required for every state but `NONE`
+    and absent when no entry was delivered (a `NONE` for a delivered entry without files carries it);
+    `recorded_digest` is the digest the component's seed record names after this start (absent when it has none). A
+    deployment reads it after an apply, so the seed's outcome is observed without reading a component's own readiness
+    report, whose shape is the component's.
+- The envelope, manifest, canonical forms, seed states and failure codes are specified in unfurl-fabric
+  `HLD-authored-configuration-export.md`, which owns the export. DCP fixes only the declaration and the promise.
+- The component that serves `export_path` declares it. In an aggregate, a parent never declares it for a child.
+- **Canonical hash.** `authored_configuration` is part of the claim and of its canonical hash (`ClaimHash`), so it
+  changes only with a new artifact.
+- Absent: the component's authored configuration, if it has any, is not exportable. A composer lists such a component
+  as not exportable, never skips it silently.
 
 ---
 
@@ -1486,6 +1531,9 @@ Cross-schema:
 - `http` entries that share a service root pin one provider component (G.1).
 - An HTTP-served binding's endpoint has the shape `<service_root>/dcp/<provider_capability>` (C, G.3).
 - A visibility policy that makes a documented entry's offer lack `documentation` is a documentation gap (G.1).
+- `authored_configuration.export_path` and `authored_configuration.seed_status_path` each name a `GET` operation of
+  the same claim's `api_documents` whose `x-dcp-access` is `protected`, and differ; `authored_configuration.format`
+  matches A.16's pattern (A.16).
 - `action_context`, when present, must stay on the design-time path and must not be serialized into runtime invocation
   payloads or used as a substitute for contract/runtime-binding fields.
 
