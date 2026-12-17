@@ -66,11 +66,41 @@ public final class ClaimArtifactValidator {
             }
         }
         Map<String, String> routes = new HashMap<>();
+        Map<String, String> access = new HashMap<>();
         Map<String, Map<String, SharedMember>> pathMembers = new HashMap<>();
         for (ApiDocument document : claim.apiDocuments()) {
-            apiDocument(document, store, routes, pathMembers, diagnostics);
+            apiDocument(document, store, routes, access, pathMembers, diagnostics);
         }
+        authoredConfigurationRoute(claim, access, diagnostics);
         return new SchemaValidationReport(diagnostics);
+    }
+
+    /**
+     * Applies DCP HLD-C2 A.16's route rule: a declared {@code export_path} and {@code seed_status_path} are each a
+     * {@code GET} operation of this claim's own API documents, with {@code x-dcp-access: protected}, because authored
+     * configuration, and what was seeded, is never public. A claim whose documents did not parse reports that instead, so
+     * the routes are checked only against documents that were read.
+     */
+    private static void authoredConfigurationRoute(Claim claim, Map<String, String> access, List<Diagnostic> diagnostics) {
+        if (claim.authoredConfiguration() == null) return;
+        protectedGet("export_path", claim.authoredConfiguration().exportPath(), access, diagnostics);
+        protectedGet("seed_status_path", claim.authoredConfiguration().seedStatusPath(), access, diagnostics);
+    }
+
+    /** Rule: one declared A.16 route is a protected {@code GET} operation of the claim's API documents. */
+    private static void protectedGet(String name, String path, Map<String, String> access, List<Diagnostic> diagnostics) {
+        if (path == null) return;
+        String route = "GET " + path;
+        String declared = access.get(route);
+        if (declared == null) {
+            diagnostics.add(Diagnostic.error(ErrorCode.CLAIM_AUTHORED_CONFIGURATION_INVALID,
+                    name + " " + route + " is not an operation of this claim's api_documents",
+                    "authored_configuration." + name));
+        } else if (!"protected".equals(declared)) {
+            diagnostics.add(Diagnostic.error(ErrorCode.CLAIM_AUTHORED_CONFIGURATION_INVALID,
+                    name + " " + route + " must be x-dcp-access: protected; authored configuration is never public",
+                    "authored_configuration." + name));
+        }
     }
 
     /** Reads and parses one payload schema, then applies the schema rules. */
@@ -105,9 +135,10 @@ public final class ClaimArtifactValidator {
         }
     }
 
-    /** Reads and parses one API document, then applies the A.13 rules. */
+    /** Reads and parses one API document, then applies the A.13 rules, recording each route's declared access. */
     private void apiDocument(ApiDocument document, DocumentationArtifactStore store, Map<String, String> routes,
-                             Map<String, Map<String, SharedMember>> pathMembers, List<Diagnostic> diagnostics) {
+                             Map<String, String> access, Map<String, Map<String, SharedMember>> pathMembers,
+                             List<Diagnostic> diagnostics) {
         String at = "api_documents[" + document.apiId() + "]";
         Optional<JsonNode> parsed = read(document.openapi(), at, store, diagnostics);
         if (parsed.isEmpty()) return;
@@ -156,6 +187,7 @@ public final class ClaimArtifactValidator {
                 if (!METHODS.contains(member.getKey())) return;
                 operation(member.getValue(), surfaces, pathPointer + "/" + member.getKey(), diagnostics);
                 String route = member.getKey().toUpperCase() + " " + path.getKey();
+                access.putIfAbsent(route, member.getValue().path("x-dcp-access").asText());
                 String previous = routes.putIfAbsent(route, document.apiId());
                 if (previous != null && !previous.equals(document.apiId())) {
                     diagnostics.add(Diagnostic.error(ErrorCode.API_DOCUMENT_PATH_CONFLICT,

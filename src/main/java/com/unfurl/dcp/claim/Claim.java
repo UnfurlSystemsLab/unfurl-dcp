@@ -15,6 +15,9 @@ import java.util.List;
  *
  * <p>{@code childClaims} (DCP HLD-C2 A.14) names the components an aggregate component is built from: its declared
  * containment. It too is serialized only when non-empty, so a claim that is not an aggregate keeps its hash.
+ *
+ * <p>{@code authoredConfiguration} (DCP HLD-C2 A.16) declares that the component exports and seeds the configuration
+ * its own UI or API authors. It is serialized only when present, so a claim without it keeps its hash.
  */
 public record Claim(
         Identity identity,
@@ -30,7 +33,9 @@ public record Claim(
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
         List<ApiDocument> apiDocuments,
         @JsonInclude(JsonInclude.Include.NON_EMPTY)
-        List<ChildClaim> childClaims
+        List<ChildClaim> childClaims,
+        @JsonInclude(JsonInclude.Include.NON_NULL)
+        AuthoredConfiguration authoredConfiguration
 ) {
     /**
      * Compact constructor: freezes repeated sections while preserving a missing
@@ -44,6 +49,18 @@ public record Claim(
     }
 
     /**
+     * Compatibility constructor: a claim without authored configuration (HLD-C2 A.16), so every producer written before
+     * A.16 compiles unchanged.
+     */
+    public Claim(Identity identity, DomainAssertion domain, List<Refusal> refusals, Dependencies dependencies,
+                 List<Offer> offers, ConflictResolution conflictResolution, NegotiationSurface negotiationSurface,
+                 IntegrationPorts integrationPorts, FaultPolicy faults, ClaimMetadata metadata,
+                 List<ApiDocument> apiDocuments, List<ChildClaim> childClaims) {
+        this(identity, domain, refusals, dependencies, offers, conflictResolution, negotiationSurface, integrationPorts,
+                faults, metadata, apiDocuments, childClaims, null);
+    }
+
+    /**
      * Compatibility constructor: a claim that is not an aggregate (no {@code child_claims}, HLD-C2 A.14), so every
      * producer written before A.14 compiles unchanged.
      */
@@ -52,7 +69,7 @@ public record Claim(
                  IntegrationPorts integrationPorts, FaultPolicy faults, ClaimMetadata metadata,
                  List<ApiDocument> apiDocuments) {
         this(identity, domain, refusals, dependencies, offers, conflictResolution, negotiationSurface, integrationPorts,
-                faults, metadata, apiDocuments, List.of());
+                faults, metadata, apiDocuments, List.of(), null);
     }
 
     /**
@@ -63,6 +80,6 @@ public record Claim(
                  List<Offer> offers, ConflictResolution conflictResolution, NegotiationSurface negotiationSurface,
                  IntegrationPorts integrationPorts, FaultPolicy faults, ClaimMetadata metadata) {
         this(identity, domain, refusals, dependencies, offers, conflictResolution, negotiationSurface, integrationPorts,
-                faults, metadata, List.of(), List.of());
+                faults, metadata, List.of(), List.of(), null);
     }
 }

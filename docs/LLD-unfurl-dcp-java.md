@@ -1304,6 +1304,28 @@ public record VerificationResult(boolean valid, TrustTier derivedTier, String re
 
 The substrate-side principle (HLD-C §5.5): DCP records *how* a contract was authored. `TrustTier` is derived deterministically from the trust-owned `TrustCreatedBy` input. `contract/` adapts `Provenance.createdBy` into that input; `trust/` never imports `contract.Provenance`. Verification is **offline-only** — `OfflineContractVerifier` consumes a caller-supplied `VerificationKeySet` and never fetches remote keys. Signing keys are referenced (never inlined) so production deployments can wire a customer-owned KMS adapter.
 
+### Authored configuration (HLD-C2 A.16)
+
+A component configured while it runs declares `authored_configuration` (`claim.AuthoredConfiguration`: `format`,
+`exportPath`, `seedStatusPath`). `ClaimValidator` checks the format pattern, each route's shape, that the two routes
+differ, and that the claim ships `api_documents`; `ClaimArtifactValidator`, which holds the bytes, checks that each
+route is a `GET` operation of those documents with `x-dcp-access: protected`. Both report `CLAIM_AUTHORED_CONFIGURATION_INVALID`. The section is serialized
+only when present, so every other claim keeps its hash.
+
+The export itself is specified in unfurl-fabric `HLD-authored-configuration-export.md`. The rules every party shares
+live in `com.unfurl.dcp.authoredconfig`, so a composer, the emitter and every component apply one implementation:
+
+| Type | Pattern | Role |
+|---|---|---|
+| `ExportEnvelope` | Value Object, strict Factory `parse` | the component's answer (HLD 5.1): format and tenant as requested, files sorted and unique, paths by `ConfigurationPaths`, hashes verified, 16 MiB and 5000 files at most; `encode` and `of` for components that serve it |
+| `ConfigurationPaths` | Specification | the path rule (relative, `[A-Za-z0-9._-]+` segments (a runtime input's entry names), no `.`/`..`, no `secrets` folder, 32 segments, 512 characters) |
+| `ConfigurationManifest` | Value Object | the manifest (HLD 5.4) and its entries |
+| `ConfigurationManifestCodec` | Codec | canonical bytes (snake_case, sorted properties and keys, no whitespace, no nulls), signing with a `ContractSigner`, the strict `manifest.json` reader (always signed), `bundleDigest`, and `rootContractHash` (the SHA-256 of a frozen root's `signed_contract.canonical_bytes`, the bytes its signature covers, so every signing of one contract has one hash) |
+| `SeedStatus` | Value Object, Codec | A.16's seed status answer `{state, bundle_digest, recorded_digest}`: `encode` for the component, strict `parse` (at most 4 KiB, standard states, digests 64 hex, `bundle_digest` exactly when a bundle was delivered) for a deployment; refusals are `CONFIGURATION_SEED_STATUS_INVALID` |
+| `ConfigurationManifestVerifier` | Verifier | a component's steps 1-4 (HLD 9.2): signature with `OfflineContractVerifier` and the composition's trust keys, the root contract hash, the component's entry, and its folder holding exactly the pinned files (`componentFiles`, also used before delivery) |
+| `SeedPolicy` | Strategy | the seed decision table (HLD 9.2 step 5) |
+| `AuthoredConfigurationException` | | failures under the HLD's codes, with details that never repeat content |
+
 ### Runtime Composition Broker (the addition from `unfurl-foundry-substrate` RECONCILIATION)
 
 In `com.unfurl.dcp.broker`:
