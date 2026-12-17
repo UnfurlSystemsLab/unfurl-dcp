@@ -160,6 +160,37 @@ Rules:
 - `forbidden` is where exclusive-ownership conflicts are pre-declared (e.g., a second identity provider for the same scope). A forbidden dependency that IS present is a blocking conflict.
 - Intelligence-as-a-dependency is expressed here (a `required` dep of `kind: intelligent_component` with `required_properties` describing the reasoning model), per HLD-C §3.4 / observation #2.
 
+#### A.5.1 Dependency URI qualifiers (implemented form)
+
+The implemented claim writes dependencies as two string lists, `needs` and `optional` (HLD-C v0.2 §3.4), each entry a
+dependency URI `<capability>@<version>[?<key>=<value>&...]`. `claim/Dependencies` holds the shared parsers; the first
+occurrence of a key wins and its value is trimmed.
+
+| Qualifier | Meaning |
+| --- | --- |
+| `owner` | Who binds the dependency when it is not a component of the composition. `host`, `fabric`, `customer-controlled` and any `customer-*` owner are external (`Dependencies.isExternallyOwned`); a composer still binds a selected component that offers the capability first. |
+| `substrate=true` | A runtime substrate requirement, honoured under `needs` only. |
+| `cardinality=many` | A set need (A.15). |
+| `deployment_shape` | **The dependency applies only in the listed deployment shapes** (below). |
+| any other key | Describes the provider the consumer requires (for example `transport=jdbc`, `shape=<Java type>`, `guarantees=...`). Which of these must match the provider's offer-interface details is not yet defined here; composers currently match by capability name (recorded as a Fabric change). |
+
+**`deployment_shape`** (added 2026-12-17). Some dependencies exist only because of how a component is deployed: a
+containerized Loki needs object storage, while a customer-managed Loki already has its own. The value is a
+comma-separated list of deployment-shape names, for example
+`object-storage@v1?owner=customer-storage&deployment_shape=CONTAINERIZED_SERVICE`.
+
+- The dependency applies only when the component's resolved deployment shape (the signed binding plan entry,
+  unfurl-deployment HLD-D §5.4) is listed. Without the qualifier it applies in every shape.
+- It is allowed only on an externally owned dependency. It narrows when the customer binding is required; it never
+  changes matching. A selected component that offers the capability is bound first, as for any external dependency, so
+  a component's set of edges never depends on a shape chosen later.
+- DCP checks the syntax: non-empty, items non-empty, upper snake case, distinct. The shape names are unfurl-deployment's
+  `DeploymentShape` vocabulary, which deployment resolution checks; DCP does not own it.
+- The key is `deployment_shape`, not `shape`, because `shape=` already names a port's Java type in in-process
+  dependencies.
+- `Dependencies.deploymentShapesOf` returns the listed shapes (empty meaning every shape), and
+  `Dependencies.appliesInShape` answers whether a dependency applies in a given shape.
+
 ### A.6 offers (required, may be empty)
 
 ```yaml
@@ -1485,6 +1516,8 @@ Claim:
 - `exposes`, when present: each entry names a capability once; none is also in `offers`; the claim declares
   `child_claims` (A.15).
 - A dependency URI's `cardinality` qualifier, when present, is `many` (A.15); any other value is invalid.
+- A dependency URI's `deployment_shape` qualifier, when present, is a non-empty, comma-separated list of distinct
+  upper-snake-case names, and the dependency is externally owned (A.5.1).
 - Faults with parent impact require a propagation condition.
 - `kind == intelligent_component` => `negotiation_surface` present.
 - Concern identifiers unique within the claim.
@@ -1566,7 +1599,7 @@ reports anything else as a diagnostic. Studio shows the affected content as unav
 |---|---|---|---|---|---|
 | 1 | Composition contract | §B: `parties`, `binding`, `data_mapping`, `transport`, `expectations`, `provenance`, `trust`, `invalidation` | `contract.schema.yaml`: `participants`, `accepted_bindings`, `policy_context`, `signatures` | `contract/CompositionContract` follows §B; no `policy_context` or `signatures` | Data & State mappings, Substrate & Topology transport, Compliance & Governance policy context |
 | 2 | Runtime binding | §C: `target_environment`, `provider_instance`, `runtime_policy` (with retry, circuit-breaker, rate-limit and bulkhead refs), `deployment_controls` | `runtime-binding.schema.yaml`: `providers[].transport`, `secret_refs`, `ports`, `verification` | `runtimebinding/RuntimePolicy` has only `enabled`, `timeoutMs`, `telemetryNamespace`, `auditEnabled` | Substrate & Topology bindings, Resilience & Faults policy refs |
-| 3 | Dependencies | A.5: `required`, `recommended`, `forbidden` | `claim.schema.yaml` `dependencies` | `claim/Dependencies`: string lists `needs` and `optional`, with `?owner=` and `?substrate=` qualifiers | Typed external owners in Flow & Composition |
+| 3 | Dependencies | A.5: `required`, `recommended`, `forbidden` | `claim.schema.yaml` `dependencies` | `claim/Dependencies`: string lists `needs` and `optional`, with `?owner=`, `?substrate=`, `?cardinality=` and `?deployment_shape=` qualifiers (A.5.1) | Typed external owners in Flow & Composition |
 | 4 | Integration ports | A.9: typed `authentication`, `authorization`, `telemetry`, `monitoring`, `ai` | `claim.schema.yaml` `integration_ports` | **Resolved 2026-11-25.** `claim/IntegrationPorts` types the five A.9 ports and keeps `ports` as the opaque wiring map every existing claim uses (A.9 rules); claims that declare only `ports` keep their claim hash | (was Runtime & Telemetry; Security & Trust authentication and authorization) |
 | 5 | Faults | A.10: `propagation.parent_impact`, `propagates_when`, `remediation.allowed_actions` | **Resolved 2026-11-26.** `fault.schema.yaml`, `claim.schema.yaml`, `DCP-FAULTS.md`, `elements/faults.md` and the examples follow A.10; the schema's former `default_action`, `parent_visible_when`, `remediation.boundary` and `{kind, name}` affects are dropped, and A.10's block now writes the upper-case wire values the codecs read | `fault/*` and `ClaimValidator` follow A.10; unchanged, so no claim hash moved | (was Resilience & Faults) |
 | 6 | This document itself | **Resolved 2026-11-25:** this copy is authoritative; `dcp/docs/HLD-C2-dcp-schema-spec-updated.md` points here | n/a | n/a | (was every row above) |

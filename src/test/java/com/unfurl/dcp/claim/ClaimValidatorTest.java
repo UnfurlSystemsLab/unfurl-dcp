@@ -116,6 +116,39 @@ class ClaimValidatorTest {
         assertThat(new ClaimValidator().validate(optional).valid()).isTrue();
     }
 
+    /** A deployment_shape qualifier on an externally owned dependency, in needs or optional, is valid (HLD-C2 A.5.1). */
+    @Test
+    void deploymentShapeOnExternalDependencyIsValid() {
+        Claim shaped = withDependencies(Fixtures.validProviderClaim(), new Dependencies(
+                java.util.List.of("object-storage@v1?owner=customer-storage&deployment_shape=CONTAINERIZED_SERVICE"),
+                java.util.List.of("persistent-storage@v1?deployment_shape=CONTAINERIZED_SERVICE,STANDALONE_JAVA_APP&owner=host")));
+
+        assertThat(new ClaimValidator().validate(shaped).valid()).isTrue();
+    }
+
+    /** Each malformed deployment_shape value is reported against the dependency's own field path. */
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.CsvSource(delimiter = '|', value = {
+            "object-storage@v1?owner=customer-storage&deployment_shape=|upper-snake-case",
+            "object-storage@v1?owner=customer-storage&deployment_shape=CONTAINERIZED_SERVICE,|upper-snake-case",
+            "object-storage@v1?owner=customer-storage&deployment_shape=containerized_service|upper-snake-case",
+            "object-storage@v1?owner=customer-storage&deployment_shape=CONTAINERIZED-SERVICE|upper-snake-case",
+            "object-storage@v1?owner=customer-storage&deployment_shape=CONTAINERIZED_SERVICE,CONTAINERIZED_SERVICE|twice",
+            "object-storage@v1?deployment_shape=CONTAINERIZED_SERVICE|externally owned",
+            "object-storage@v1?owner=peer&deployment_shape=CONTAINERIZED_SERVICE|externally owned"
+    })
+    void malformedDeploymentShapeIsRejected(String dependency, String problem) {
+        Claim shaped = withDependencies(Fixtures.validProviderClaim(), new Dependencies(
+                java.util.List.of("model-provider@v1"), java.util.List.of(dependency)));
+
+        assertThat(new ClaimValidator().validate(shaped).diagnostics())
+                .filteredOn(diagnostic -> "dependencies.optional[0]".equals(diagnostic.fieldPath()))
+                .anySatisfy(diagnostic -> {
+                    assertThat(diagnostic.code()).isEqualTo(ErrorCode.CLAIM_MALFORMED);
+                    assertThat(diagnostic.message()).contains(problem);
+                });
+    }
+
     @Test
     void propagatingFaultRequiresGateCondition() {
         Claim valid = Fixtures.validProviderClaim();
