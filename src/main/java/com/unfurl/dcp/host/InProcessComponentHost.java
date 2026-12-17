@@ -115,6 +115,12 @@ public final class InProcessComponentHost implements AutoCloseable {
     /** A provider's scoped port waiting for its consumer's activation, which checks the type it expects. */
     private record PendingPort(Checked item, String need, Class<?> type, Object port) { }
 
+    /**
+     * The one port instance of a provided capability (LLD, <em>Co-hosted providers</em>, one instance per provided
+     * capability), with the contract it was created for, whose configuration every sharing contract must equal.
+     */
+    private record SharedPort(Checked first, Class<?> type, Object port) { }
+
     /** The ports wired to one need of one consumer, all of one port type, in contract-id order. */
     private record Wired(Class<?> type, List<Object> instances) { }
 
@@ -274,7 +280,8 @@ public final class InProcessComponentHost implements AutoCloseable {
 
             Disposition disposition;
             try {
-                disposition = broker.present(claim, contract.binding().providerCapability(), startup);
+                // By consumer: one offer may have one contract per consumer (HLD-C §6.1, one contract per edge).
+                disposition = broker.present(claim, contract.binding().providerCapability(), contract.parties().consumer(), startup);
             } catch (RuntimeException | Error presentFailure) {
                 // A host collaborator inside present (for example the broker's audit sink) failed: the operation is not
                 // admitted, reported under the same code as a collaborator failure inside accept.
@@ -442,6 +449,7 @@ public final class InProcessComponentHost implements AutoCloseable {
                                 "no verified artifact carries the claim of " + first.pin().claimArtifact().coordinates()));
                 admitted.put(component, new HostReport.AdmittedComponent(first.claim(), first.pin(), resources));
                 Map<String, Class<?>> offered = null;
+                Map<String, SharedPort> shared = new HashMap<>();
                 for (Checked item : items) {
                     subject[0] = item.verified().id();
                     CompositionContract contract = item.verified().contract();
@@ -459,7 +467,7 @@ public final class InProcessComponentHost implements AutoCloseable {
                             offered = scope.admissionCall("the activation's providedPorts method failed",
                                     () -> Map.copyOf(Objects.requireNonNull(activation.providedPorts(), "providedPorts")));
                         }
-                        PendingPort port = provide(item, activation, scope, offered, context);
+                        PendingPort port = provide(item, activation, scope, offered, context, shared);
                         pending.computeIfAbsent(item.consumer(), key -> new ArrayList<>()).add(port);
                     }
                 }
@@ -481,12 +489,28 @@ public final class InProcessComponentHost implements AutoCloseable {
     /**
      * Co-hosted provider side (LLD, <em>Co-hosted providers</em>, steps 1, 3 and 4): the provider must provide the
      * contract's capability as a shared-API port, and {@code provide} must return an instance of it. The instance is
-     * recorded for close before anything else can fail, then wrapped so its calls run in the provider's scope.
+     * recorded for close before anything else can fail, then wrapped so its calls run in the provider's scope. A
+     * capability is provided once: its later contracts (other consumers of the same offer) share the first one's
+     * instance and must have the same effective configuration.
      */
     private PendingPort provide(Checked item, ComponentActivation activation, ComponentScope scope,
-                                Map<String, Class<?>> offered, Context context) {
+                                Map<String, Class<?>> offered, Context context, Map<String, SharedPort> shared) {
         String subject = item.verified().id();
         String capability = item.verified().contract().binding().providerCapability();
+        String need = Dependencies.capabilityOf(item.verified().contract().binding().consumerNeed());
+        if (need == null) {
+            throw new ComponentHostException(HostFailureCode.PROVIDED_PORT_MISMATCH, subject,
+                    "the contract's consumer need names no capability");
+        }
+        SharedPort existing = shared.get(capability);
+        if (existing != null) {
+            if (!existing.first().configuration().values().equals(item.configuration().values())) {
+                throw new ComponentHostException(HostFailureCode.PROVIDED_PORT_CONFIGURATION_DIVERGES, subject,
+                        "its effective configuration differs from " + existing.first().verified().id()
+                                + ", whose " + capability + " instance it shares");
+            }
+            return new PendingPort(item, need, existing.type(), existing.port());
+        }
         Class<?> type = offered.get(capability);
         if (type == null) {
             throw new ComponentHostException(HostFailureCode.PROVIDED_PORT_UNSUPPORTED, subject,
@@ -494,11 +518,6 @@ public final class InProcessComponentHost implements AutoCloseable {
                             + "; only port-shaped co-hosted contracts are supported");
         }
         requireSharedPort(type, subject);
-        String need = Dependencies.capabilityOf(item.verified().contract().binding().consumerNeed());
-        if (need == null) {
-            throw new ComponentHostException(HostFailureCode.PROVIDED_PORT_MISMATCH, subject,
-                    "the contract's consumer need names no capability");
-        }
         Object instance = scope.admissionCall("the activation's provide method failed",
                 () -> Objects.requireNonNull(activation.provide(capability, context), "provided port"));
         provided.add(new Provided(instance, scope));
@@ -506,7 +525,9 @@ public final class InProcessComponentHost implements AutoCloseable {
             throw new ComponentHostException(HostFailureCode.PROVIDED_PORT_MISMATCH, subject,
                     "provide returned a " + instance.getClass().getName() + ", not a " + type.getName());
         }
-        return new PendingPort(item, need, type, scopedPort(scope, type, instance));
+        Object port = scopedPort(scope, type, instance);
+        shared.put(capability, new SharedPort(item, type, port));
+        return new PendingPort(item, need, type, port);
     }
 
     /** Wraps a checked port instance in the provider's scope; the cast is safe because the host checked the type. */

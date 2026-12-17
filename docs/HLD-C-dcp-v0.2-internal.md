@@ -504,6 +504,12 @@ need it satisfies, and where things run stays out of the contract:
   than a port is not co-hosted yet and is refused (`PROVIDED_PORT_UNSUPPORTED`). The consumer never looks a
   provider up. The host admits providers before their consumers. A cycle among co-hosted contracts refuses the whole
   set (`HOSTED_DEPENDENCY_CYCLE`), and rule 6 still applies to the whole set.
+- **One contract per edge (decided 2026-12-17).** A contract satisfies one consumer's need from one provider offer. An
+  offer that several components need has one contract per consumer, and a root need adds one whose consumer is the
+  host. A verified set holds at most one contract per provider offer and consumer; a host presents each contract with
+  its consumer, so the broker matches exactly one. On a host, one provider capability is one port instance, shared by
+  every co-hosted contract of that offer (Foundry's agent runtime, authoring child and usage exporter see the same
+  `cost-store@v1`).
 - **Calls carry both identities.** A co-hosted call carries the logical consumer as the consumer component, which is
   what a provider that checks its caller sees, and the host as the hosting instance, for audit.
 - **Compatibility.** A contract whose consumer is the host, with no `host` in its binding, is admitted exactly as today.

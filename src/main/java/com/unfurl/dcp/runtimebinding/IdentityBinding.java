@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
@@ -81,27 +82,60 @@ public record IdentityBinding(URI contractId, String issuer, Map<URI, String> au
     /**
      * Reader: finds the identity binding among a composition's children.
      *
+     * <p>A composition has one identity provider, but one offer has one contract per consumer (DCP HLD-C §6.1, one
+     * contract per edge): one for each component that needs {@value #IDENTITY_CAPABILITY}, and one for the composition's
+     * own need. Each is read and checked on its own, and all must carry the same settings, since they describe one
+     * provider; the settings are returned once, under the first contract in contract-id order.
+     *
      * @param children the composition's child contracts; callers pass the verified children, so identity can never be
      *                 removed by deleting a contract file
      * @param bindings the runtime bindings by contract id
      * @return empty when no child provides {@value #IDENTITY_CAPABILITY}
-     * @throws IdentityBindingException ({@value #INCOMPLETE}) when there is more than one identity contract, or it has no
-     *                                  binding, no {@value #NEEDED_BY} record, incomplete values, or audiences that do not
-     *                                  cover exactly the protected components
+     * @throws IdentityBindingException ({@value #INCOMPLETE}) when identity contracts name two providers or carry
+     *                                  different settings, or one has no binding, no {@value #NEEDED_BY} record,
+     *                                  incomplete values, or audiences that do not cover exactly the protected components
      */
     public static Optional<IdentityBinding> from(List<CompositionContract> children, Map<URI, RuntimeBinding> bindings) {
         List<CompositionContract> identity = children.stream()
                 .filter(contract -> contract.binding() != null
                         && IDENTITY_CAPABILITY.equals(contract.binding().providerCapability()))
+                .sorted(java.util.Comparator.comparing(contract -> contract.contractId().toString()))
                 .toList();
         if (identity.isEmpty()) {
             return Optional.empty();
         }
-        if (identity.size() > 1) {
-            throw failure(identity.get(0).contractId(), "is one of " + identity.size()
-                    + " identity contracts; a composition has at most one");
+        CompositionContract first = identity.get(0);
+        for (CompositionContract other : identity) {
+            if (!Objects.equals(other.parties().provider(), first.parties().provider())) {
+                throw failure(other.contractId(), "names identity provider " + describe(other.parties().provider())
+                        + " but " + first.contractId() + " names " + describe(first.parties().provider())
+                        + "; a composition has one identity provider");
+            }
         }
-        CompositionContract contract = identity.get(0);
+        IdentityBinding settings = read(first, bindings);
+        for (CompositionContract other : identity.subList(1, identity.size())) {
+            IdentityBinding next = read(other, bindings);
+            if (!settings.equals(next.withContractId(settings.contractId()))) {
+                throw failure(other.contractId(), "carries other identity settings than " + first.contractId()
+                        + "; every contract of the identity provider describes the same provider");
+            }
+        }
+        return Optional.of(settings);
+    }
+
+    /** Returns these settings under another contract id, so two contracts' settings can be compared. */
+    private IdentityBinding withContractId(URI id) {
+        return new IdentityBinding(id, issuer, audiences, tenantClaim, rolesClaim, permissionsClaim, tokenEndpointRef,
+                verificationKeysRef, clientCredentialsRef, serviceCredentials);
+    }
+
+    /** {@code <claimUri>@<claimVersion>} of a party, or {@code absent}. */
+    private static String describe(com.unfurl.dcp.contract.Party party) {
+        return party == null ? "absent" : party.claimUri() + "@" + party.claimVersion();
+    }
+
+    /** Reads and checks one identity contract's binding: values, references and audience coverage of its neededBy. */
+    private static IdentityBinding read(CompositionContract contract, Map<URI, RuntimeBinding> bindings) {
         URI contractId = contract.contractId();
         RuntimeBinding binding = bindings.get(contractId);
         if (binding == null || binding.configuration() == null) {
@@ -128,10 +162,10 @@ public record IdentityBinding(URI contractId, String issuer, Map<URI, String> au
         Map<URI, String> services = new LinkedHashMap<>();
         binding.configuration().secretRefs().forEach((key, ref) -> services.put(uri(key, "secret_refs", contractId),
                 ref == null ? null : ref.uri()));
-        return Optional.of(new IdentityBinding(contractId, values.get("issuer") instanceof String issuer ? issuer : null,
+        return new IdentityBinding(contractId, values.get("issuer") instanceof String issuer ? issuer : null,
                 audiences, claims.get("tenant"), claims.get("roles"), claims.get("permissions"),
                 endpoint == null ? null : endpoint.uri(), keys == null ? null : keys.uri(),
-                credentials == null ? null : credentials.uri(), services));
+                credentials == null ? null : credentials.uri(), services);
     }
 
     /**

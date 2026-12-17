@@ -51,6 +51,8 @@ public enum HostFailureCode {
     HOSTED_DEPENDENCY_CYCLE,
     /** Stage 2: a co-hosted contract's provider does not provide its capability as a port. */
     PROVIDED_PORT_UNSUPPORTED,
+    /** Stage 2: co-hosted contracts of one provider capability, which share one port instance, differ in configuration. */
+    PROVIDED_PORT_CONFIGURATION_DIVERGES,
     /**
      * Stage 2: the consumer does not accept the provided port, names another type, the type is not a shared-API
      * interface, or the provider returned an instance of another type.

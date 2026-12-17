@@ -517,6 +517,10 @@ class InProcessComponentHostTest {
             return real.present(claim, providerCapability, context);
         }
 
+        @Override public Disposition present(Claim claim, String providerCapability, Party consumer, ExecutionContext context) {
+            return real.present(claim, providerCapability, consumer, context);
+        }
+
         @Override public RegistrationHandle accept(Disposition disposition, CapabilityRegistrar registrar,
                                                    ContractInvocableFactory factory, ExecutionContext context) {
             String capability = disposition.matchedContractId().toString().endsWith(":a") ? "tool.a" : "tool.b";

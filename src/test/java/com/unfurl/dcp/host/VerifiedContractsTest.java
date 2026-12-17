@@ -1,6 +1,17 @@
 package com.unfurl.dcp.host;
 
+import com.unfurl.dcp.broker.DefaultCompositionBroker;
+import com.unfurl.dcp.broker.Disposition;
+import com.unfurl.dcp.broker.DispositionKind;
+import com.unfurl.dcp.broker.DispositionReason;
+import com.unfurl.dcp.claim.Claim;
+import com.unfurl.dcp.claim.ClaimValidator;
 import com.unfurl.dcp.contract.CompositionContract;
+import com.unfurl.dcp.contract.Parties;
+import com.unfurl.dcp.contract.Party;
+import com.unfurl.dcp.testing.Fixtures;
+import com.unfurl.dcp.trust.OfflineContractVerifier;
+import com.unfurl.substrate.policy.ExecutionContext;
 import com.unfurl.dcp.contract.ContractFreezer;
 import com.unfurl.dcp.contract.FrozenContract;
 import com.unfurl.dcp.testing.CryptoFixtures;
@@ -73,7 +84,52 @@ class VerifiedContractsTest {
                 "tampered.json");
     }
 
-    /** Duplicate identities or provider offers fail the load; undecodable bytes fail too. */
+    /**
+     * One contract per edge (HLD-C §6.1): an offer may have one contract per consumer. Both load; the single-contract
+     * lookup refuses to pick one; the broker refuses to guess without a consumer and matches exactly one with it. A
+     * second contract for the same offer and consumer still fails the load.
+     */
+    @Test
+    void servesOneContractPerConsumerOfAnOffer() {
+        Party runtime = new Party(URI.create("urn:runtime"), "1.0.0");
+        Party authoring = new Party(URI.create("urn:authoring"), "1.0.0");
+        VerifiedContracts contracts = VerifiedContracts.load(List.of(
+                HostFixtures.source("runtime.json", consumedBy(HostFixtures.contract("urn:contract:runtime", "tool.shared", Map.of()), runtime)),
+                HostFixtures.source("authoring.json", consumedBy(HostFixtures.contract("urn:contract:authoring", "tool.shared", Map.of()), authoring))),
+                CryptoFixtures.keySet(KEYS));
+
+        assertThat(contracts.findAllByProvider(URI.create("urn:provider"), "1.0.0", "tool.shared"))
+                .extracting(frozen -> frozen.contract().contractId().toString())
+                .containsExactly("urn:contract:authoring", "urn:contract:runtime");
+        assertThatThrownBy(() -> contracts.findByProvider(URI.create("urn:provider"), "1.0.0", "tool.shared"))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("findAllByProvider");
+
+        DefaultCompositionBroker broker = new DefaultCompositionBroker(contracts, new OfflineContractVerifier(),
+                CryptoFixtures.keySet(KEYS), new ClaimValidator(), null);
+        Claim claim = Fixtures.validProviderClaim("tool.shared");
+        Disposition unnamed = broker.present(claim, "tool.shared", ExecutionContext.empty());
+        assertThat(unnamed.kind()).isEqualTo(DispositionKind.REFUSE);
+        assertThat(unnamed.reasonCode()).isEqualTo(DispositionReason.CONTRACT_AMBIGUOUS);
+        Disposition named = broker.present(claim, "tool.shared", runtime, ExecutionContext.empty());
+        assertThat(named.kind()).isEqualTo(DispositionKind.ACCEPT);
+        assertThat(named.matchedContractId()).isEqualTo(URI.create("urn:contract:runtime"));
+        Disposition stranger = broker.present(claim, "tool.shared", new Party(URI.create("urn:stranger"), "1.0.0"), ExecutionContext.empty());
+        assertThat(stranger.reasonCode()).isEqualTo(DispositionReason.NO_MATCHING_CONTRACT);
+
+        assertUnverified(() -> VerifiedContracts.load(List.of(
+                HostFixtures.source("one.json", consumedBy(HostFixtures.contract("urn:contract:one", "tool.shared", Map.of()), runtime)),
+                HostFixtures.source("two.json", consumedBy(HostFixtures.contract("urn:contract:two", "tool.shared", Map.of()), runtime))),
+                CryptoFixtures.keySet(KEYS)), "two.json");
+    }
+
+    /** Returns the contract with another consumer party. */
+    private static CompositionContract consumedBy(CompositionContract base, Party consumer) {
+        return new CompositionContract(base.contractId(), base.contractVersion(), new Parties(consumer, base.parties().provider()),
+                base.binding(), base.dataMapping(), base.transport(), base.expectations(), base.provenance(), base.trust(),
+                base.invalidation(), base.metadata());
+    }
+
+    /** Duplicate identities or provider offers for one consumer fail the load; undecodable bytes fail too. */
     @Test
     void refusesDuplicatesAndGarbage() {
         assertUnverified(() -> VerifiedContracts.load(List.of(

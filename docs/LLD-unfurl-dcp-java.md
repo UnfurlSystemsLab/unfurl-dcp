@@ -712,7 +712,10 @@ public record RuntimeBindingMetadata(Map<String, Object> extensions) { ... }
   - `serviceCredentials` keyed by claim URI.
 
   It throws `IDENTITY_BINDING_INCOMPLETE` when the binding is missing or incomplete, or when the audience keys differ
-  from the contract's `neededBy`. Today this logic exists twice, in Flow's `IdentitySettings` and Foundry's
+  from the contract's `neededBy`. The identity provider's offer has one contract per consumer (HLD-C §6.1, one contract
+  per edge): each is read and checked on its own, all must name the same provider and carry the same settings
+  (otherwise `IDENTITY_BINDING_INCOMPLETE`, naming the contract that differs), and the settings are returned once,
+  under the first contract in contract-id order. Today this logic exists twice, in Flow's `IdentitySettings` and Foundry's
   `CompositionIdentity`. It moves here so the API catalog reuses it instead of adding a third copy, and Flow and Foundry
   switch to it in the same change. It reads values only; it never resolves references or calls the identity
   provider.
@@ -1335,6 +1338,13 @@ public interface CompositionBroker {
 
     /** Plane-3 disposition: deterministic frozen-contract lookup. No model, no reasoning. */
     Disposition present(Claim claim, ExecutionContext context);
+    Disposition present(Claim claim, String providerCapability, ExecutionContext context);
+    /**
+     * As above, for the contract whose consumer party is {@code consumer}: one offer that several components need has
+     * one contract per consumer (HLD-C §6.1, one contract per edge), and only this form can choose among them. The
+     * default throws UnsupportedOperationException, so a broker that cannot match by consumer says so.
+     */
+    default Disposition present(Claim claim, String providerCapability, Party consumer, ExecutionContext context);
 
     /**
      * Bind an accepted disposition into the host's capability surface.
@@ -1381,6 +1391,7 @@ public enum DispositionKind { ACCEPT, REFUSE }
 public enum DispositionReason {
     MATCH_FOUND,                       // ACCEPT path
     NO_MATCHING_CONTRACT,              // REFUSE: no frozen contract for (providerUri, providerVersion)
+    CONTRACT_AMBIGUOUS,                // REFUSE: several consumers' contracts for the offer; present with the consumer
     SIGNATURE_INVALID,                 // REFUSE: offline verification failed
     CLAIM_MALFORMED,                   // REFUSE: claim failed shape validation
     DCP_VERSION_UNSUPPORTED,           // REFUSE: claim.metadata.dcpVersion not supported
@@ -1399,7 +1410,7 @@ public record RegistrationHandle(
 The broker is **purely deterministic**. Given a presented claim, it:
 
 1. Validates the claim shape via the injected `ClaimValidator`.
-2. Looks up the frozen `CompositionContract` whose `parties.provider.claimUri == claim.identity.uri` AND `parties.provider.claimVersion == claim.identity.version`, via the injected `ContractStore`.
+2. Looks up the frozen `CompositionContract` whose `parties.provider.claimUri == claim.identity.uri` AND `parties.provider.claimVersion == claim.identity.version` AND whose binding's provider capability is the requested one, via the injected `ContractStore` (`findAllByProvider`). With a consumer, only the contract whose `parties.consumer` equals it matches. Without one, several matches are `Disposition(REFUSE, CONTRACT_AMBIGUOUS, ...)`: one offer that several components need has one contract per consumer, and the broker never picks one.
 3. Verifies the contract's offline signature via the injected `OfflineContractVerifier` against the injected `VerificationKeySet`. A verification failure produces `Disposition(REFUSE, reasonCode = SIGNATURE_INVALID)`.
 4. If a matching, signature-valid contract exists: returns `Disposition(ACCEPT, MATCH_FOUND, ...)` carrying the contract's id/version.
 5. If none matches: returns `Disposition(REFUSE, NO_MATCHING_CONTRACT, ...)` carrying fabric's pre-computed redirection from the provider claim's `refusals[*].owned_by` (when applicable).
@@ -1428,10 +1439,14 @@ In `com.unfurl.dcp.spi`:
 
 ```java
 public interface ContractStore {
+    // The one contract for the offer. A store holding several consumers' contracts for it refuses the lookup
+    // (IllegalStateException): use findAllByProvider.
     Optional<FrozenContract> findByProvider(
         URI providerClaimUri,
         String providerClaimVersion,
         String providerCapability);
+    // Every consumer's contract for the offer, ordered by contract id; the default wraps findByProvider.
+    default List<FrozenContract> findAllByProvider(URI providerClaimUri, String providerClaimVersion, String providerCapability);
     Optional<FrozenContract> findById(URI contractId, String contractVersion);
 }
 
@@ -1568,7 +1583,8 @@ public record ContractSource(String name, byte[] bytes) { }
 
 /**
  * Repository: the verified contract set, loaded all-or-nothing (an invalid, unsigned, duplicate or body-mismatched
- * envelope fails the load with CONTRACT_UNVERIFIED, naming it). It is also the broker's ContractStore, so admission and
+ * envelope fails the load with CONTRACT_UNVERIFIED, naming it). Duplicate means the same id and version, or the same
+ * provider offer and consumer: one offer may have one contract per consumer (HLD-C §6.1, one contract per edge). It is also the broker's ContractStore, so admission and
  * broker lookup read the same verified bytes. Generalizes Foundry's DirectoryFrozenContractStore, which delegates here.
  */
 public final class VerifiedContracts implements ContractStore {
@@ -1993,7 +2009,8 @@ unverified contracts: no `admit` overload takes them. The host's broker is built
    alike. Then the effective configuration is built from the packaged
    `META-INF/unfurl-config.yaml` and the binding (*Component configuration*), resolving references through the host's
    `ConfigResolver`; any failure → the `CONFIG_*` codes, all collected.
-5. `d = broker.present(claim, providerCapability, startup)`; require `ACCEPT` whose matched id and version equal `c` →
+5. `d = broker.present(claim, providerCapability, c.parties.consumer, startup)`, matched by consumer because one offer
+   may have one contract per consumer; require `ACCEPT` whose matched id and version equal `c` →
    else `ADMISSION_REJECTED` carrying the broker's `DispositionReason`. (Presenting needs no component code, so it runs
    here, before any is loaded.)
 
@@ -2104,7 +2121,7 @@ such as `AgentRunStore`. The SPI gains default methods, so existing activations 
 ```java
 // ComponentActivation
 default Map<String, Class<?>> providedPorts() { return Map.of(); }        // provider capability -> port interface
-default Object provide(String capability, ActivationContext context) {    // one instance per co-hosted contract
+default Object provide(String capability, ActivationContext context) {    // one instance per provided capability
     throw new UnsupportedOperationException(capability); }
 default Map<String, Class<?>> componentDependencies() { return Map.of(); } // need capability -> port interface
 // factory and registrar become default methods too: a component that only provides ports implements neither.
@@ -2118,7 +2135,13 @@ A need is keyed by its capability name, `Dependencies.capabilityOf(binding.consu
 contract's `binding.provider_capability`. `provided(need, type)` with another type than the need was wired with is an
 `IllegalArgumentException`.
 
-For each co-hosted contract, when its provider is activated:
+**One instance per provided capability.** All co-hosted contracts of one provider capability (one per consumer that
+needs it) share one port instance. The host calls `provide` once per capability, with the context of that capability's
+first co-hosted contract in contract-id order, and hands the same scoped instance to every consumer. Their effective
+configurations must be equal, since one instance serves them all → else `PROVIDED_PORT_CONFIGURATION_DIVERGES`, naming
+the contracts (Fabric writes a component's deployment values to every binding of the component, so they are).
+
+For each provided capability, when its provider is activated:
 
 1. The provider's `providedPorts()` must list the contract's `binding.provider_capability` → else
    `PROVIDED_PORT_UNSUPPORTED`. Only port-shaped co-hosting exists: a co-hosted contract the provider offers only as an
@@ -2126,8 +2149,8 @@ For each co-hosted contract, when its provider is activated:
 2. The type must be a public interface of the shared API layer: its name under a `SharedApi` prefix, and
    `Class.forName(name, false, apiLoader)` the identical `Class`, which is the only way two components can name the
    same type → else `PROVIDED_PORT_MISMATCH`.
-3. `provide(capability, context)` runs in the provider's scope, with the provider's context for that contract (its own
-   verified contract, binding, host ports, configuration and its own provided ports). It must return a non-null
+3. `provide(capability, context)` runs in the provider's scope, with the provider's context for the capability's first
+   co-hosted contract (its own verified contract, binding, host ports, configuration and its own provided ports). It must return a non-null
    instance of the type → else `COMPONENT_ACTIVATION_FAILED` (null or a throw) or `PROVIDED_PORT_MISMATCH` (another
    type). The instance is recorded for close before its type is checked, so rollback closes it either way.
 4. The host wraps the instance in a scoping proxy (Decorator, `ComponentScope.scopedPort`, a `java.lang.reflect.Proxy`
@@ -2152,7 +2175,7 @@ contractId, contractVersion)` per co-hosted contract, ordered by contract id, wi
 id.
 
 **Close.** Rollback and `close()` first unregister and revoke as today, then close every provided instance that is
-`AutoCloseable`, in reverse order of creation, so a consumer's providers outlive it. Each close runs in the provider's
+`AutoCloseable`, once each, in reverse order of creation, so a consumer's providers outlive it. Each close runs in the provider's
 scope and through the same `attempt` rule; then the artifacts close.
 
 ### Rollback and close
@@ -2211,6 +2234,7 @@ substrate LLD *Neutral host ports*). A component's activation adapts these to it
 | `HOST_MISMATCH` | The binding's `provider_instance.host` names another host. |
 | `HOSTED_DEPENDENCY_CYCLE` | Co-hosted contracts form a cycle among components; names them. Nothing is activated. |
 | `PROVIDED_PORT_UNSUPPORTED` | A co-hosted contract's provider does not provide the capability as a port. |
+| `PROVIDED_PORT_CONFIGURATION_DIVERGES` | Co-hosted contracts of one provider capability, which share one port instance, have different effective configurations. |
 | `PROVIDED_PORT_MISMATCH` | The consumer does not accept the capability, names another type, the type is not a shared-API interface, or `provide` returned another type. |
 | `CONFIG_*` | `REQUIRED_MISSING`, `SOURCE_AMBIGUOUS`, `KEY_UNKNOWN`, `KEY_FIXED`, `OVERRIDE_WIDENS`, `SECRET_INLINE`, `REF_UNRESOLVED`, `INVALID` (*Component configuration*). |
 | `HOST_DEPENDENCY_UNMET` | `owner=host` needs not declared by the activation or needing unbound port types; lists every gap. |

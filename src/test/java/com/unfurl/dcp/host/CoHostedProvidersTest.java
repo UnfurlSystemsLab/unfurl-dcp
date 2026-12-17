@@ -51,12 +51,14 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class CoHostedProvidersTest {
     private static final Party HOST = new Party(URI.create("urn:consumer"), "1.0.0");
     private static final Party RUNTIME = new Party(URI.create("urn:runtime"), "1.0.0");
+    private static final Party SESSION = new Party(URI.create("urn:session"), "1.0.0");
     private static final Party STORE_A = new Party(URI.create("urn:store-a"), "1.0.0");
     private static final Party STORE_B = new Party(URI.create("urn:store-b"), "1.0.0");
     private static final ExecutionContext STARTUP =
             new ExecutionContext("demo", "startup", List.of(), List.of(), "corr", "req", Map.of(), Map.of());
 
     private static Map<String, byte[]> runtimeClasses;
+    private static Map<String, byte[]> sessionClasses;
     private static Map<String, byte[]> storeAClasses;
     private static Map<String, byte[]> storeBClasses;
 
@@ -66,8 +68,19 @@ class CoHostedProvidersTest {
     @BeforeAll
     static void compileComponents() throws IOException {
         Path scratch = Files.createTempDirectory("dcp-cohosted-fixtures");
-        runtimeClasses = ComponentJars.compile(scratch, Map.of("example.runtime.RuntimeActivation", """
-                package example.runtime;
+        runtimeClasses = ComponentJars.compile(scratch, consumerSources("runtime", "urn:runtime"));
+        sessionClasses = ComponentJars.compile(scratch, consumerSources("session", "urn:session"));
+        storeAClasses = ComponentJars.compile(scratch, storeSources("storea", "urn:store-a"));
+        storeBClasses = ComponentJars.compile(scratch, storeSources("storeb", "urn:store-b"));
+    }
+
+    /**
+     * A consumer component's sources: an activation that accepts {@code record.store} ports and offers one operation to
+     * the host, which reads a record from each store it was given.
+     */
+    private static Map<String, String> consumerSources(String pkg, String uri) {
+        return Map.of("example." + pkg + ".RuntimeActivation", """
+                package example.PKG;
                 import com.unfurl.dcp.contract.Party;
                 import com.unfurl.dcp.host.ActivationContext;
                 import com.unfurl.dcp.host.CoHostedPorts;
@@ -87,7 +100,7 @@ class CoHostedProvidersTest {
                 import java.util.Set;
                 public class RuntimeActivation implements ComponentActivation {
                     public RuntimeActivation() { CoHostedPorts.constructed.incrementAndGet(); }
-                    public URI claimUri() { return URI.create("urn:runtime"); }
+                    public URI claimUri() { return URI.create("URI"); }
                     public String claimVersion() { return "1.0.0"; }
                     public Map<String, Set<Class<?>>> hostDependencies() { return Map.of(); }
                     public Map<String, Class<?>> componentDependencies() { return CoHostedPorts.runtimeAccepts; }
@@ -115,9 +128,7 @@ class CoHostedProvidersTest {
                         return Optional.of(shape.cast(new RecordingToolRegistrar(consumer)));
                     }
                 }
-                """));
-        storeAClasses = ComponentJars.compile(scratch, storeSources("storea", "urn:store-a"));
-        storeBClasses = ComponentJars.compile(scratch, storeSources("storeb", "urn:store-b"));
+                """.replace("PKG", pkg).replace("URI\")", uri + "\")"));
     }
 
     /** A store component's sources: an activation that provides one closeable store per co-hosted contract. */
@@ -192,6 +203,44 @@ class CoHostedProvidersTest {
         host.close();
         assertThat(registrar.tools()).isEmpty();
         assertThat(CoHostedPorts.closed).containsExactly("urn:contract:store-b", "urn:contract:store-a");
+    }
+
+    /**
+     * One contract per edge: store A's offer is needed by the runtime and by a session component, one contract each.
+     * Both consumers receive the one instance store A provides for the capability, created for its first contract in
+     * contract-id order, and close closes it once.
+     */
+    @Test
+    void sharesOneInstanceAmongEveryConsumerOfAnOffer() throws Exception {
+        Setup setup = new Setup();
+        setup.session = true;
+        InProcessComponentHost host = setup.host();
+
+        HostReport<TestToolRegistrar> report = host.admit(setup.bindings(), setup.inspect(), TestToolRegistrar.class, HOST, STARTUP);
+
+        assertThat(report.providedPorts()).extracting(HostReport.ProvidedPort::consumer, HostReport.ProvidedPort::provider)
+                .containsExactly(org.assertj.core.groups.Tuple.tuple("urn:runtime@1.0.0", "urn:store-a@1.0.0"),
+                        org.assertj.core.groups.Tuple.tuple("urn:session@1.0.0", "urn:store-a@1.0.0"),
+                        org.assertj.core.groups.Tuple.tuple("urn:runtime@1.0.0", "urn:store-b@1.0.0"));
+        RecordingToolRegistrar session = (RecordingToolRegistrar) report.registrars().get("urn:session@1.0.0");
+        ContractInvocationResult result = session.tools().get("session.open").invoke(new ContractInvocation(
+                "urn:contract:session", "session.open", "urn:consumer", "urn:session", Map.of(), "corr", Map.of(), null, Map.of()), STARTUP);
+        // Named after the contract it was created for: the runtime's, which sorts first, so the session shares it.
+        assertThat(result.output()).containsEntry("records", List.of("urn:contract:store-a:k:true"));
+
+        host.close();
+        assertThat(CoHostedPorts.closed).containsExactly("urn:contract:store-b", "urn:contract:store-a");
+    }
+
+    /** Contracts that share one instance must agree on its configuration. */
+    @Test
+    void refusesSharersWhoseConfigurationDiverges() throws Exception {
+        Setup setup = new Setup();
+        setup.session = true;
+        setup.valuesOf.put("urn:contract:store-a-session", Map.of("maxRows", 5));
+
+        assertRefused(setup, HostFailureCode.PROVIDED_PORT_CONFIGURATION_DIVERGES, "urn:contract:store-a-session@1.0.0");
+        assertThat(CoHostedPorts.closed).contains("urn:contract:store-a");
     }
 
     /** A binding that places the provider on another host is refused before any component code runs. */
@@ -325,6 +374,10 @@ class CoHostedProvidersTest {
         final Map<String, Party> bindingConsumerOf = new LinkedHashMap<>();
         /** Whether store A also consumes the runtime's {@code agent.events}, closing a cycle. */
         boolean loop;
+        /** Whether a session component also needs store A's {@code record.store}: a second consumer of one offer. */
+        boolean session;
+        /** Binding configuration values per contract id; none by default. */
+        final Map<String, Map<String, Object>> valuesOf = new LinkedHashMap<>();
         private final Map<Party, Path> jars = new LinkedHashMap<>();
         private final Map<Party, ProviderArtifactPin> pins = new LinkedHashMap<>();
         private VerifiedContracts contracts;
@@ -334,6 +387,10 @@ class CoHostedProvidersTest {
             if (contracts != null) return;
             component(RUNTIME, runtimeClasses, "example.runtime.RuntimeActivation",
                     claim(RUNTIME, List.of("record.store@v1"), "agent.run", "agent.events"));
+            if (session) {
+                component(SESSION, sessionClasses, "example.session.RuntimeActivation",
+                        claim(SESSION, List.of("record.store@v1"), "session.open"));
+            }
             component(STORE_A, storeAClasses, "example.storea.StoreActivation", claim(STORE_A, List.of(), "record.store"));
             component(STORE_B, storeBClasses, "example.storeb.StoreActivation", claim(STORE_B, List.of(), "record.store"));
             List<ContractSource> sources = new ArrayList<>();
@@ -362,6 +419,10 @@ class CoHostedProvidersTest {
             all.put("urn:contract:store-a", contract("urn:contract:store-a", STORE_A, RUNTIME, "record.store"));
             all.put("urn:contract:store-b", contract("urn:contract:store-b", STORE_B, RUNTIME, "record.store"));
             if (loop) all.put("urn:contract:loop", contract("urn:contract:loop", RUNTIME, STORE_A, "agent.events"));
+            if (session) {
+                all.put("urn:contract:session", contract("urn:contract:session", SESSION, HOST, "session.open"));
+                all.put("urn:contract:store-a-session", contract("urn:contract:store-a-session", STORE_A, SESSION, "record.store"));
+            }
             return all;
         }
 
@@ -396,7 +457,7 @@ class CoHostedProvidersTest {
                         new ProviderInstance(provider.claimUri(), provider.claimVersion(), "provider", DeploymentKind.IN_PROCESS,
                                 null, null, null, placement),
                         new ConsumerInstance(consumer.claimUri(), consumer.claimVersion(), "consumer"),
-                        new RuntimePolicy(true, 1000, "test", true), new Configuration(Map.of()),
+                        new RuntimePolicy(true, 1000, "test", true), new Configuration(valuesOf.getOrDefault(id, Map.of())),
                         new DeploymentControls(Map.of()), new Lifecycle(true), null));
             }
             return bindings;

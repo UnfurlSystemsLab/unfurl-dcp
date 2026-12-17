@@ -69,13 +69,14 @@ public interface ComponentActivation {
     }
 
     /**
-     * Factory Method: creates the port instance for one co-hosted contract, called once per contract in this
-     * component's scope, after its providers' ports exist. The host wraps the result so every call on it runs in this
+     * Factory Method: creates the port instance for one provided capability, called once per capability in this
+     * component's scope, after its providers' ports exist. Every co-hosted contract of the capability (one per consumer
+     * that needs it) shares the instance. The host wraps the result so every call on it runs in this
      * component's scope, and closes it on rollback or close when it is {@link AutoCloseable}.
      *
      * @param capability a capability listed by {@link #providedPorts()}
-     * @param context    this component's verified contract, binding, host ports, configuration and its own provided
-     *                   ports for that contract
+     * @param context    the context of the capability's first co-hosted contract in contract-id order: this
+     *                   component's verified contract, binding, host ports, configuration and its own provided ports
      * @return a non-null instance of the port interface
      */
     default Object provide(String capability, ActivationContext context) {

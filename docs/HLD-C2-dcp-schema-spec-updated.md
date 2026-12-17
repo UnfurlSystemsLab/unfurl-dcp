@@ -577,6 +577,10 @@ Rules:
   reaches its providers, are deployment decisions: host placement and the deployment policy (unfurl-deployment
   HLD-D-deployment-shape §6.2a), carried out and wired by the deploy emitter. Neither containment nor a need decides
   them, so the same component can be embedded in one assembly and linked to an already deployed service in another.
+- **One contract per edge.** A contract satisfies one consumer's need from one provider offer (HLD-C §6.1, rule 7
+  amendment): an offer that n components need is n contracts, each naming its consumer, plus one with the host as
+  consumer when the offer also satisfies a root need of the composition. A set of contracts holds at most one per
+  provider offer and consumer.
 - **The provider is the component that satisfies the need.** A contract's `parties.provider` (B) is the component whose
   offer satisfies the need, never an aggregate that only exposes it. A need that a sibling satisfies inside an aggregate
   is an ordinary contract the composer makes like any other; an aggregate has no separately signed internal wiring.
