@@ -570,9 +570,11 @@ Rules:
   aggregate in the composition that contains the offering component but not X exposes that capability. So an offer is
   always visible inside its own aggregate, to its siblings and their descendants, and reaches further out only as far
   as each enclosing aggregate exposes it. A grandchild's capability reaches outside the top aggregate only when its
-  parent and the top aggregate both expose it. An aggregate that is not in the composition hides nothing.
-- **Using a descendant never brings its aggregate.** A child is a component in its own right, usable without any of its
-  parents: a retrieval component that Foundry contains can serve an embedded system that has no Foundry. A component
+  parent and the top aggregate both expose it. An aggregate that is not in the composition hides nothing, except a
+  grouping aggregate, whose boundary holds before it enters (*An aggregate that only groups deploys nothing*, below).
+- **Using a descendant never brings its aggregate.** A grouping aggregate is the one exception (below). A child is a
+  component in its own right, usable without any of its parents: a retrieval component that Foundry contains can serve
+  an embedded system that has no Foundry. A component
   brings only its own needs, and a claim never names a host or a running service. Where a component runs, and how it
   reaches its providers, are deployment decisions: host placement and the deployment policy (unfurl-deployment
   HLD-D-deployment-shape §6.2a), carried out and wired by the deploy emitter. Neither containment nor a need decides
@@ -613,8 +615,17 @@ Rules:
     (unfurl-deployment HLD-D-deployment-shape §6.2a). Packaging delivers nothing for it.
   - **It still composes.** When it is in the composition, its required children enter too (A.14), and its `exposes`
     scope their visibility, as for any aggregate. A grouping aggregate can be a child of another aggregate, so groups
-    nest to any depth. One that is an optional child never enters by itself, because nothing can bind it. Only its
-    members whose offers are bound enter (rule *Needs come with the components that are used*).
+    nest to any depth.
+  - **It enters with its first member.** One that is an optional child never enters by itself, because nothing can
+    bind it. It enters with the first of its members that enters, whose offer is bound (rule *Needs come with the
+    components that are used*), and its required children then enter with it (A.14). So binding a member brings every
+    grouping aggregate between that member and the composition. This is the one exception to *Using a descendant never
+    brings its aggregate*. It costs nothing, because a grouping aggregate deploys nothing, and it keeps the group's
+    boundary.
+  - **Its boundary holds before it enters.** A member's offer satisfies a need of a component outside the grouping
+    aggregate only when the grouping aggregate exposes that capability, as *Visibility nests* requires, whether or not
+    it has entered yet: binding the member would bring it in. So a capability a group hides is never bound from outside
+    it, at any depth. Inside the group, its members see each other's offers as siblings do.
   - **It is a component for A.2.** A composition holds at most one grouping aggregate per `identity.uri`, and the
     composer refuses a second as an identity conflict.
   - **The composition records it.** No contract pins its version, so the composer records each grouping aggregate it
