@@ -86,6 +86,12 @@ public final class RuntimeBindingValidator {
             }
             endpointShape(binding, contract).ifPresent(diagnostics::add);
         }
+        // HLD-C2 C: a host placement means the provider runs inside that host, so only an in_process provider has one.
+        if (binding.providerInstance() != null && binding.providerInstance().host() != null
+                && binding.providerInstance().deploymentKind() != DeploymentKind.IN_PROCESS) {
+            diagnostics.add(Diagnostic.error(ErrorCode.VALIDATION_FAILED,
+                    "provider_instance.host is valid only with deployment_kind in_process", "provider_instance.host"));
+        }
         if (binding.providerInstance() != null && binding.providerInstance().baseUrl() != null && binding.providerInstance().baseUrlRef() != null) {
             diagnostics.add(Diagnostic.error(ErrorCode.VALIDATION_FAILED, "base_url and base_url_ref are mutually exclusive", "provider_instance"));
         }
@@ -131,6 +137,23 @@ public final class RuntimeBindingValidator {
     /** Whether a deployment kind is reached over the DCP HTTP binding (HLD-C2 C). */
     public static boolean isHttpServed(DeploymentKind kind) {
         return kind == DeploymentKind.CONTAINER || kind == DeploymentKind.REMOTE_SERVICE || kind == DeploymentKind.SIDECAR;
+    }
+
+    /**
+     * Specification: whether a runtime binding is enabled, the one reading of {@code runtime_policy.enabled} (HLD-C2 C:
+     * "Runtime binding may disable a binding with {@code runtime_policy.enabled: false}"). This is the flag Fabric's
+     * {@code --disable-binding} writes. The runtime policy is required, so a binding without one is not enabled: its
+     * absence never switches an edge on.
+     *
+     * <p>Shared by every reader that must agree on it: the in-process host refuses a disabled binding before any component
+     * code runs (LLD, <em>In-Process Component Host</em>, step 4), and documentation reports it {@code BINDING_DISABLED}
+     * (HLD-C2 G.1).
+     *
+     * @param binding a runtime binding, possibly null
+     * @return true only when the binding has a runtime policy whose {@code enabled} is true
+     */
+    public static boolean isEnabled(RuntimeBinding binding) {
+        return binding != null && binding.runtimePolicy() != null && binding.runtimePolicy().enabled();
     }
 
     /**

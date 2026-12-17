@@ -40,8 +40,24 @@ public enum HostFailureCode {
     COMPONENT_ACTIVATION_FAILED,
     /** Stage 2: a pinned class needs a type outside the pinned set and the shared API. */
     COMPONENT_DEPENDENCY_UNRESOLVED,
-    /** Stage 1: the contract's consumer party, or its binding's consumer instance, is not this host. */
+    /**
+     * Stage 1: the contract's consumer party is neither this host nor a component it admits, a co-hosted consumer has no
+     * host placement, or the binding's consumer instance differs from the consumer party.
+     */
     CONSUMER_MISMATCH,
+    /** Stage 1: the binding's {@code provider_instance.host} names another host (rule 7 amendment). */
+    HOST_MISMATCH,
+    /** Stage 1: co-hosted contracts form a cycle among components; nothing is activated. */
+    HOSTED_DEPENDENCY_CYCLE,
+    /** Stage 2: a co-hosted contract's provider does not provide its capability as a port. */
+    PROVIDED_PORT_UNSUPPORTED,
+    /** Stage 2: co-hosted contracts of one provider capability, which share one port instance, differ in configuration. */
+    PROVIDED_PORT_CONFIGURATION_DIVERGES,
+    /**
+     * Stage 2: the consumer does not accept the provided port, names another type, the type is not a shared-API
+     * interface, or the provider returned an instance of another type.
+     */
+    PROVIDED_PORT_MISMATCH,
     /** Stage 1: a {@code source: deployment} configuration key has no value. */
     CONFIG_REQUIRED_MISSING,
     /** Stage 1: a configuration key is given both inline and as a reference. */

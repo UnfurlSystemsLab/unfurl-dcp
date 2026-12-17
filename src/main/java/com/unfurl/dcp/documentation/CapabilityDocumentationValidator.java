@@ -7,6 +7,7 @@ import com.unfurl.dcp.contract.CompositionContract;
 import com.unfurl.dcp.host.VerifiedComposition;
 import com.unfurl.dcp.host.VerifiedContract;
 import com.unfurl.dcp.runtimebinding.RuntimeBinding;
+import com.unfurl.dcp.runtimebinding.RuntimeBindingValidator;
 import com.unfurl.dcp.validation.Diagnostic;
 import com.unfurl.dcp.validation.ErrorCode;
 import com.unfurl.dcp.validation.SchemaValidationReport;
@@ -110,7 +111,7 @@ public final class CapabilityDocumentationValidator {
                     diagnostics.add(Diagnostic.error(ErrorCode.VALIDATION_FAILED, "a documented capability must be reported ACTIVE", at));
                 }
                 RuntimeBinding binding = bindings.get(capability.contractId());
-                if (binding == null || binding.runtimePolicy() == null || !binding.runtimePolicy().enabled()) {
+                if (!RuntimeBindingValidator.isEnabled(binding)) {
                     diagnostics.add(Diagnostic.error(ErrorCode.VALIDATION_FAILED, "a documented capability needs an enabled binding", at));
                 }
                 Claim claim = inputs.providerClaims().get(new ClaimKey(capability.providerComponentUri(), capability.providerComponentVersion()));

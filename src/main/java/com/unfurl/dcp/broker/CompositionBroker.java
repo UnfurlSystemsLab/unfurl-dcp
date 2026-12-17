@@ -1,6 +1,7 @@
 package com.unfurl.dcp.broker;
 
 import com.unfurl.dcp.claim.Claim;
+import com.unfurl.dcp.contract.Party;
 import com.unfurl.dcp.spi.CapabilityRegistrar;
 import com.unfurl.dcp.spi.ContractInvocableFactory;
 import com.unfurl.substrate.policy.ExecutionContext;
@@ -18,6 +19,20 @@ public interface CompositionBroker {
      * offline verifier.
      */
     Disposition present(Claim claim, String providerCapability, ExecutionContext context);
+
+    /**
+     * Strategy entry point for one consumer's contract. One offer that several components need has one contract per
+     * consumer (DCP HLD-C §6.1, one contract per edge); only this form chooses among them, matching the contract whose
+     * consumer party is {@code consumer}. The in-process host presents every contract this way.
+     *
+     * <p>The default refuses to guess: a broker that cannot match by consumer throws instead of returning another
+     * consumer's contract.
+     *
+     * @throws UnsupportedOperationException when the broker cannot match by consumer
+     */
+    default Disposition present(Claim claim, String providerCapability, Party consumer, ExecutionContext context) {
+        throw new UnsupportedOperationException(getClass().getName() + " cannot match a contract by consumer");
+    }
 
     /**
      * Convenience strategy for single-offer providers. Multi-offer providers must use the

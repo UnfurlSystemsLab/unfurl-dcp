@@ -39,10 +39,10 @@ import java.util.stream.Stream;
 public final class VerifiedContracts implements ContractStore {
     private final List<VerifiedContract> all;
     private final Map<List<String>, VerifiedContract> byId;
-    private final Map<List<String>, VerifiedContract> byProvider;
+    private final Map<List<String>, List<VerifiedContract>> byProvider;
 
     private VerifiedContracts(List<VerifiedContract> all, Map<List<String>, VerifiedContract> byId,
-                              Map<List<String>, VerifiedContract> byProvider) {
+                              Map<List<String>, List<VerifiedContract>> byProvider) {
         this.all = all;
         this.byId = byId;
         this.byProvider = byProvider;
@@ -63,20 +63,29 @@ public final class VerifiedContracts implements ContractStore {
         OfflineContractVerifier verifier = new OfflineContractVerifier();
         List<VerifiedContract> verified = new ArrayList<>();
         Map<List<String>, VerifiedContract> ids = new HashMap<>();
-        Map<List<String>, VerifiedContract> providers = new HashMap<>();
+        Map<List<String>, VerifiedContract> edges = new HashMap<>();
         for (ContractSource source : sources) {
             VerifiedContract contract = new VerifiedContract(source.name(), verify(source, loader, verifier));
             CompositionContract body = contract.contract();
             List<String> id = List.of(body.contractId().toString(), body.contractVersion());
-            List<String> provider = List.of(body.parties().provider().claimUri().toString(),
-                    body.parties().provider().claimVersion(), body.binding().providerCapability());
-            if (ids.putIfAbsent(id, contract) != null || providers.putIfAbsent(provider, contract) != null) {
-                throw unverified(source, "duplicate frozen contract identity or provider offer");
+            // One contract per edge (HLD-C §6.1): an offer may have one contract per consumer, never two for one.
+            List<String> edge = List.of(body.parties().provider().claimUri().toString(),
+                    body.parties().provider().claimVersion(), body.binding().providerCapability(),
+                    String.valueOf(body.parties().consumer().claimUri()), String.valueOf(body.parties().consumer().claimVersion()));
+            if (ids.putIfAbsent(id, contract) != null || edges.putIfAbsent(edge, contract) != null) {
+                throw unverified(source, "duplicate frozen contract identity, or a second contract for one provider offer and consumer");
             }
             verified.add(contract);
         }
         verified.sort(Comparator.comparing((VerifiedContract c) -> c.contract().contractId().toString())
                 .thenComparing(c -> c.contract().contractVersion()));
+        Map<List<String>, List<VerifiedContract>> providers = new HashMap<>();
+        for (VerifiedContract contract : verified) {
+            CompositionContract body = contract.contract();
+            providers.computeIfAbsent(List.of(body.parties().provider().claimUri().toString(),
+                    body.parties().provider().claimVersion(), body.binding().providerCapability()), key -> new ArrayList<>()).add(contract);
+        }
+        providers.replaceAll((key, list) -> List.copyOf(list));
         return new VerifiedContracts(List.copyOf(verified), Map.copyOf(ids), Map.copyOf(providers));
     }
 
@@ -116,12 +125,27 @@ public final class VerifiedContracts implements ContractStore {
         return Optional.ofNullable(byId.get(List.of(contractId.toString(), contractVersion)));
     }
 
-    /** Provider lookup: exact claim URI, claim version and capability; no latest or capability-name fallback. */
+    /**
+     * Provider lookup: exact claim URI, claim version and capability; no latest or capability-name fallback.
+     *
+     * @throws IllegalStateException when several consumers' contracts exist for the offer (use {@link #findAllByProvider})
+     */
     @Override
     public Optional<FrozenContract> findByProvider(URI providerClaimUri, String providerClaimVersion, String providerCapability) {
-        if (providerClaimUri == null || providerClaimVersion == null || providerCapability == null) return Optional.empty();
-        return Optional.ofNullable(byProvider.get(List.of(providerClaimUri.toString(), providerClaimVersion, providerCapability)))
-                .map(VerifiedContract::frozen);
+        List<FrozenContract> all = findAllByProvider(providerClaimUri, providerClaimVersion, providerCapability);
+        if (all.size() > 1) {
+            throw new IllegalStateException(all.size() + " consumers' contracts exist for " + providerClaimUri + "@"
+                    + providerClaimVersion + " " + providerCapability + "; look them up with findAllByProvider");
+        }
+        return all.stream().findFirst();
+    }
+
+    /** Provider lookup: every consumer's contract for the offer, ordered by contract id then version (one per edge). */
+    @Override
+    public List<FrozenContract> findAllByProvider(URI providerClaimUri, String providerClaimVersion, String providerCapability) {
+        if (providerClaimUri == null || providerClaimVersion == null || providerCapability == null) return List.of();
+        return byProvider.getOrDefault(List.of(providerClaimUri.toString(), providerClaimVersion, providerCapability), List.of())
+                .stream().map(VerifiedContract::frozen).toList();
     }
 
     /** Identity lookup: exact contract id and version only. */

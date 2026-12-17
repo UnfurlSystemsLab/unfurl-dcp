@@ -478,7 +478,8 @@ operations reach its own callers (Foundry: agent tools; Flow: workflow capabilit
    the host's configuration resolver, which may be backed by mounted files, Kubernetes ConfigMaps, or a configuration
    service. The result is checked by the same rules and fixed for the life of the admission.
 
-**Proposed amendment to rule 7 (2026-12-08, with HLD-C2 A.15; not implemented).** Rule 7 assumes that the component
+**Amendment to rule 7 (2026-12-08, with HLD-C2 A.15; implemented 2026-12-17 for port-shaped needs, Java LLD
+*Co-hosted providers*).** Rule 7 assumes that the component
 needing a hosted provider is the host itself. With aggregates (HLD-C2 A.15), it is often another hosted component, such
 as Foundry's agent runtime needing a store while both run in Foundry's server. A contract names the component whose
 need it satisfies, and where things run stays out of the contract:
@@ -498,9 +499,17 @@ need it satisfies, and where things run stays out of the contract:
   refused. A consumer running elsewhere reaches a hosted provider only through a served, out-of-process binding,
   authenticated per call under the identity rules.
 - **Co-hosted wiring follows the contract.** When the consumer is a co-hosted component, the host gives the provider's
-  accepted instance to the consumer's activation for that need, in the need's port shape. The consumer never looks a
+  accepted instance to the consumer's activation for that need, in the need's port shape: an interface of the shared
+  API layer, which the provider's activation provides and the consumer's accepts. A need served as an operation rather
+  than a port is not co-hosted yet and is refused (`PROVIDED_PORT_UNSUPPORTED`). The consumer never looks a
   provider up. The host admits providers before their consumers. A cycle among co-hosted contracts refuses the whole
   set (`HOSTED_DEPENDENCY_CYCLE`), and rule 6 still applies to the whole set.
+- **One contract per edge (decided 2026-12-17).** A contract satisfies one consumer's need from one provider offer. An
+  offer that several components need has one contract per consumer, and a root need adds one whose consumer is the
+  host. A verified set holds at most one contract per provider offer and consumer; a host presents each contract with
+  its consumer, so the broker matches exactly one. On a host, one provider capability is one port instance, shared by
+  every co-hosted contract of that offer (Foundry's agent runtime, authoring child and usage exporter see the same
+  `cost-store@v1`).
 - **Calls carry both identities.** A co-hosted call carries the logical consumer as the consumer component, which is
   what a provider that checks its caller sees, and the host as the hosting instance, for audit.
 - **Compatibility.** A contract whose consumer is the host, with no `host` in its binding, is admitted exactly as today.

@@ -12,6 +12,7 @@ import com.unfurl.dcp.host.ProviderArtifactPin;
 import com.unfurl.dcp.host.VerifiedContract;
 import com.unfurl.dcp.runtimebinding.IdentityBinding;
 import com.unfurl.dcp.runtimebinding.RuntimeBinding;
+import com.unfurl.dcp.runtimebinding.RuntimeBindingValidator;
 import com.unfurl.dcp.runtimebinding.TargetEnvironment;
 import com.unfurl.dcp.validation.SchemaValidationReport;
 
@@ -148,7 +149,7 @@ public final class DocumentationProjector {
             if (entry.binding == null) {
                 entry.staticReason = ReasonCode.BINDING_MISSING;
                 entry.detail = "no runtime binding names this contract";
-            } else if (entry.binding.runtimePolicy() == null || !entry.binding.runtimePolicy().enabled()) {
+            } else if (!RuntimeBindingValidator.isEnabled(entry.binding)) {
                 entry.staticReason = ReasonCode.BINDING_DISABLED;
                 entry.detail = null;
             } else if (entry.surface == EntrySurface.EXTERNAL) {

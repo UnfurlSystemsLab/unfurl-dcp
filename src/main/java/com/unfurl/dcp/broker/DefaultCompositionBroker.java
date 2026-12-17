@@ -5,6 +5,7 @@ import com.unfurl.dcp.claim.ClaimValidator;
 import com.unfurl.dcp.contract.Binding;
 import com.unfurl.dcp.contract.ContractInvocableAdapter;
 import com.unfurl.dcp.contract.FrozenContract;
+import com.unfurl.dcp.contract.Party;
 import com.unfurl.dcp.spi.BrokerEventSink;
 import com.unfurl.dcp.spi.CapabilityRegistrar;
 import com.unfurl.dcp.spi.ContractInvocableFactory;
@@ -62,6 +63,19 @@ public final class DefaultCompositionBroker implements CompositionBroker {
      */
     @Override
     public Disposition present(Claim claim, String providerCapability, ExecutionContext context) {
+        return present(claim, providerCapability, null, context);
+    }
+
+    /**
+     * Strategy entry point for one consumer's contract: as {@link #present(Claim, String, ExecutionContext)}, but only
+     * the contract whose consumer party is {@code consumer} matches, so one offer that several components need (one
+     * contract per consumer; DCP HLD-C §6.1, one contract per edge) resolves to exactly one contract.
+     *
+     * @param consumer the contract's consumer party; null matches any consumer and refuses {@code CONTRACT_AMBIGUOUS}
+     *                 when several consumers' contracts exist for the offer
+     */
+    @Override
+    public Disposition present(Claim claim, String providerCapability, Party consumer, ExecutionContext context) {
         publish(BrokerEventType.CLAIM_PRESENTED, claim == null || claim.identity() == null ? null : claim.identity().uri(), null, null, null, context);
         SchemaValidationReport validation = claimValidator.validate(claim);
         if (!validation.valid()) {
@@ -90,9 +104,21 @@ public final class DefaultCompositionBroker implements CompositionBroker {
                     null);
         }
 
-        return contractStore.findByProvider(claim.identity().uri(), claim.identity().version(), capability)
-                .map(frozen -> verifiedDisposition(claim, frozen, capability, context))
-                .orElseGet(() -> noMatchingContract(claim, capability, context));
+        List<FrozenContract> matches = contractStore.findAllByProvider(claim.identity().uri(), claim.identity().version(), capability)
+                .stream()
+                .filter(frozen -> consumer == null || consumer.equals(frozen.contract().parties().consumer()))
+                .toList();
+        if (matches.isEmpty()) {
+            return noMatchingContract(claim, capability, context);
+        }
+        if (matches.size() > 1) {
+            // Several consumers' contracts for one offer: the broker never picks one; the caller names the consumer.
+            publish(BrokerEventType.DISPOSITION_REFUSED, claim.identity().uri(), null, capability,
+                    DispositionReason.CONTRACT_AMBIGUOUS, context);
+            return Disposition.refuse(DispositionReason.CONTRACT_AMBIGUOUS, matches.size()
+                    + " consumers' contracts exist for capability " + capability + "; present with the consumer", null);
+        }
+        return verifiedDisposition(claim, matches.get(0), capability, context);
     }
 
     /**

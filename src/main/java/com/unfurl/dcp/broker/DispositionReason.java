@@ -9,6 +9,8 @@ public enum DispositionReason {
     CAPABILITY_NOT_REQUESTED,
     CAPABILITY_AMBIGUOUS,
     NO_MATCHING_CONTRACT,
+    /** Several consumers' contracts exist for the presented offer, and no consumer was named to choose one. */
+    CONTRACT_AMBIGUOUS,
     SIGNATURE_INVALID,
     CLAIM_MALFORMED,
     DCP_VERSION_UNSUPPORTED,

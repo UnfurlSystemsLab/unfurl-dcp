@@ -67,19 +67,46 @@ class IdentityBindingTest {
                 .hasMessageContaining("neededBy");
     }
 
-    /** A missing binding, missing references or a second identity contract are refused. */
+    /** A missing binding or missing references are refused. */
     @Test
-    void incompleteOrDuplicateIdentityIsRefused() {
+    void incompleteIdentityIsRefused() {
         CompositionContract identity = identityContract(List.of(FLOW.toString()));
 
         assertThatThrownBy(() -> IdentityBinding.from(List.of(identity), Map.of()))
                 .hasMessageContaining("has no runtime binding");
         assertThatThrownBy(() -> IdentityBinding.from(List.of(identity), Map.of(IDENTITY, binding(audiences(FLOW), false))))
                 .hasMessageContaining("verification_keys");
-        CompositionContract second = contract("urn:identity-2", "identity-context", "urn:keycloak", "1.0.0", "urn:host", "1.0.0",
-                Map.of("neededBy", List.of(FLOW.toString())));
-        assertThatThrownBy(() -> IdentityBinding.from(List.of(identity, second), Map.of(IDENTITY, binding(audiences(FLOW), true))))
-                .hasMessageContaining("at most one");
+    }
+
+    /**
+     * One contract per edge: the identity provider has one contract per consumer. Agreeing contracts read as one
+     * binding under the first contract id; differing settings, a second provider, or an unbound one are refused.
+     */
+    @Test
+    void readsOneProviderAcrossItsConsumersContracts() {
+        URI second = URI.create("urn:identity-flow");
+        CompositionContract root = identityContract(List.of(FLOW.toString(), CATALOG.toString()));
+        CompositionContract flow = contract(second.toString(), "identity-context", "urn:keycloak", "1.0.0", FLOW.toString(), "0.1.0",
+                Map.of("neededBy", List.of(FLOW.toString(), CATALOG.toString())));
+
+        IdentityBinding read = IdentityBinding.from(List.of(flow, root), Map.of(IDENTITY, binding(audiences(FLOW, CATALOG), true),
+                second, binding(audiences(FLOW, CATALOG), true))).orElseThrow();
+        assertThat(read.contractId()).isEqualTo(IDENTITY);
+        assertThat(read.protectedComponents()).containsExactly(CATALOG, FLOW);
+
+        assertThatThrownBy(() -> IdentityBinding.from(List.of(root, flow), Map.of(IDENTITY, binding(audiences(FLOW, CATALOG), true),
+                second, binding(audiences(FLOW, CATALOG), false))))
+                .hasMessageContaining(second.toString());
+        Map<String, Object> renamed = new LinkedHashMap<>(audiences(FLOW, CATALOG));
+        renamed.put(FLOW.toString(), "another-audience");
+        assertThatThrownBy(() -> IdentityBinding.from(List.of(root, flow), Map.of(IDENTITY, binding(audiences(FLOW, CATALOG), true),
+                second, binding(renamed, true))))
+                .hasMessageContaining("other identity settings");
+        CompositionContract otherProvider = contract(second.toString(), "identity-context", "urn:other-idp", "1.0.0", FLOW.toString(), "0.1.0",
+                Map.of("neededBy", List.of(FLOW.toString(), CATALOG.toString())));
+        assertThatThrownBy(() -> IdentityBinding.from(List.of(root, otherProvider), Map.of(IDENTITY, binding(audiences(FLOW, CATALOG), true),
+                second, binding(audiences(FLOW, CATALOG), true))))
+                .hasMessageContaining("one identity provider");
     }
 
     /** Helper: an identity contract recording the given protected components. */
